@@ -25,6 +25,7 @@ const {
   invalidateWatchlistAvailability,
 } = require('./catalogCache');
 const { getTitleDetails, ensureAnalyticsDetails, PAYLOAD_SENTINEL_KEY } = require('./titleCache');
+const ai = require('./ai');
 const { ensureWatchmodeTables, getWatchmodeDetails } = require('./watchmode');
 const {
   ensureDiscoveryTables, buildDiscoveryQueue, recordSwipe, forgetSwipe,
@@ -381,6 +382,20 @@ function createApp(db, { disableRateLimit = false, rateLimitMax = null } = {}) {
         standardHeaders: true,
         legacyHeaders: false,
         message: { error: 'Too many catalog requests. Please try again later.' },
+      });
+  // Search fans out to TMDB — one search plus a detail request for each of up
+  // to twenty results — so a client typing without a debounce could spend a
+  // few thousand TMDB calls a minute and trip the breaker every other screen
+  // depends on. Its own budget so a burst of typing cannot lock the reader
+  // out of the catalog itself.
+  const searchLimiter = disableRateLimit
+    ? (_req, _res, next) => next()
+    : rateLimit({
+        windowMs: 60 * 1000,
+        max: rateLimitMax ?? 40,
+        standardHeaders: true,
+        legacyHeaders: false,
+        message: { error: 'Too many searches. Please wait a moment and try again.' },
       });
   // Its own budget rather than a share of the catalog's, because the two
   // protect different things and would otherwise starve each other: a full
@@ -1580,6 +1595,54 @@ function createApp(db, { disableRateLimit = false, rateLimitMax = null } = {}) {
   // ── Discovery (swipe) ────────────────────────────────────────────────────
   //
   // The expensive one. Scoring runs over the whole catalog slice in memory, and
+  // ── AI groundwork ─────────────────────────────────────────────────────────
+  // No feature calls the model yet; these let the app learn whether AI is
+  // available and let a reader opt in or out. Everything that will call the
+  // model goes through ./ai, which holds the key, the budget and the breaker.
+  //
+  // Keyed on the account, after auth, rather than on the address: what this
+  // protects is the monthly budget, and one reader on a shared network must
+  // not spend another's share.
+  const aiLimiter = disableRateLimit
+    ? (_req, _res, next) => next()
+    : rateLimit({
+        windowMs: 60 * 1000,
+        max: rateLimitMax ?? 20,
+        standardHeaders: true,
+        legacyHeaders: false,
+        keyGenerator: (req) => `user:${req.user.id}`,
+        message: { error: 'Too many AI requests. Please wait a moment.' },
+      });
+
+  app.get('/ai/status', authenticateToken, aiLimiter, async (req, res) => {
+    try {
+      res.json(await ai.status(db, req.user.id));
+    } catch (e) {
+      console.error('[ai] status failed:', e.message);
+      res.status(500).json({ error: 'Could not read AI status' });
+    }
+  });
+
+  app.post('/ai/consent', authenticateToken, aiLimiter, async (req, res) => {
+    try {
+      await ai.grantConsent(db, req.user.id);
+      res.json(await ai.status(db, req.user.id));
+    } catch (e) {
+      console.error('[ai] consent failed:', e.message);
+      res.status(500).json({ error: 'Could not save that choice' });
+    }
+  });
+
+  app.delete('/ai/consent', authenticateToken, aiLimiter, async (req, res) => {
+    try {
+      await ai.revokeConsent(db, req.user.id);
+      res.json(await ai.status(db, req.user.id));
+    } catch (e) {
+      console.error('[ai] consent revoke failed:', e.message);
+      res.status(500).json({ error: 'Could not save that choice' });
+    }
+  });
+
   // tier 2 can spend up to forty TMDB calls on a cold cache, so it gets the
   // analytics budget rather than the catalog's — the two would starve each
   // other otherwise.
@@ -1725,6 +1788,14 @@ function createApp(db, { disableRateLimit = false, rateLimitMax = null } = {}) {
     const genreFilters = parseCsvParam(req.query.genreFilters);
     const yearMin = req.query.yearMin ? parseInt(req.query.yearMin, 10) : null;
     const yearMax = req.query.yearMax ? parseInt(req.query.yearMax, 10) : null;
+    // Minutes. Read by the catalog query only; a title whose runtime is not
+    // known yet is left out of a runtime-filtered list (see readCachedCatalog).
+    const parseMinutes = (value) => {
+      const minutes = parseInt(value, 10);
+      return Number.isFinite(minutes) && minutes > 0 ? minutes : null;
+    };
+    const runtimeMin = parseMinutes(req.query.runtimeMin);
+    const runtimeMax = parseMinutes(req.query.runtimeMax);
     const hideWatched = req.query.hideWatched === 'true';
     const watchlistOnly = req.query.watchlistOnly === 'true';
     // Narrows the watchlist view to titles currently streaming on the user's
@@ -1873,6 +1944,8 @@ function createApp(db, { disableRateLimit = false, rateLimitMax = null } = {}) {
         genreFilters,
         yearMin,
         yearMax,
+        runtimeMin,
+        runtimeMax,
         excludeWatchedForUserId: hideWatched ? req.user.id : null,
       });
       warmSavedRatings(db, req.user.id);
@@ -1964,20 +2037,24 @@ function createApp(db, { disableRateLimit = false, rateLimitMax = null } = {}) {
   // Live TMDB search: returns up to 20 results for any movie/show, annotated with
   // streaming availability on the user's platforms. Platform-available titles sort
   // first; results not on any service still appear so users can add to watchlist.
-  app.get('/search', authenticateToken, async (req, res) => {
+  app.get('/search', searchLimiter, authenticateToken, async (req, res) => {
     const q = String(req.query.q || '').trim();
     if (q.length < 2) return res.json({ items: [] });
 
     db.get('SELECT platforms FROM users WHERE id = ?', [req.user.id], async (err, row) => {
       if (err) return res.status(500).json({ error: 'Database error' });
+      // Normalized the way every other reader of `platforms` is: a key stored
+      // under an older spelling would otherwise match no provider, and every
+      // result would read as "not on your services".
       let platforms = [];
-      try { platforms = JSON.parse(row?.platforms || '[]'); } catch {}
+      try { platforms = normalizePlatformKeys(JSON.parse(row?.platforms || '[]')); } catch {}
       const region = req.query.region || 'US';
       try {
         const items = await searchCatalog(q, { platforms, region });
         return res.json({ items });
       } catch (e) {
-        return res.status(500).json({ error: 'Search failed', details: e.message });
+        console.error('[search] failed:', e.message);
+        return res.status(500).json({ error: 'Search failed' });
       }
     });
   });

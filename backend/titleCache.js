@@ -414,5 +414,6 @@ module.exports = {
   getTitleDetails,
   ensureAnalyticsDetails,
   PAYLOAD_SENTINEL_KEY,
+  payloadIsCurrent,
   readSeriesStatuses,
 };

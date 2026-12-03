@@ -400,6 +400,43 @@ describe('the second tier', () => {
     expect(lifted.because.some((r) => r.kind === 'director' && r.value === 'Michael Mann')).toBe(true);
   });
 
+  test('enriches a cold shortlist a few titles at a time, not all at once', async () => {
+    let next = 6000;
+    const { searchTitleOnTmdb } = require('../../movieService');
+    searchTitleOnTmdb.mockImplementation(async (name) => {
+      const id = ++next;
+      return { itemId: `movie-${id}`, mediaType: 'movie', title: name, posterUrl: null };
+    });
+    let inFlight = 0;
+    let peak = 0;
+    fetchTitleWithCredits.mockImplementation(async (_type, id) => {
+      inFlight += 1;
+      peak = Math.max(peak, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      inFlight -= 1;
+      return {
+        id, title: `Title ${id}`, runtime: 100, vote_average: 7, vote_count: 900,
+        original_language: 'en', genres: [{ name: 'Drama' }], external_ids: { imdb_id: `tt${id}` },
+        keywords: { keywords: [] }, release_dates: { results: [] },
+        production_countries: [], production_companies: [],
+        credits: { cast: [], crew: [{ job: 'Director', name: 'Michael Mann' }] },
+      };
+    });
+
+    await auth(request(app).post('/letterboxd/diary')).send({ files: [{ name: 'ratings.csv', text: DIARY }] });
+    await auth(request(app).post('/analytics/resolve')).send({ limit: 100 });
+    for (let i = 0; i < 30; i += 1) await addCandidate({ id: 7000 + i, title: `Cold ${i}` });
+
+    peak = 0;
+    fetchTitleWithCredits.mockClear();
+    const res = await auth(request(app).get('/discovery?limit=10'));
+
+    expect(res.status).toBe(200);
+    // The shortlist really was enriched — this is not passing by doing nothing.
+    expect(fetchTitleWithCredits.mock.calls.length).toBeGreaterThan(10);
+    expect(peak).toBeLessThanOrEqual(5);
+  });
+
   test('with no diary it does not spend a single call', async () => {
     for (let i = 800; i < 810; i++) await addCandidate({ id: i, title: `Film ${i}` });
 

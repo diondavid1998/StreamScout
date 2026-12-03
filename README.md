@@ -249,6 +249,10 @@ The two lists import with different semantics, matching what each one means:
 | `JWT_SECRET` | Secret for signing JWT tokens |
 | `TMDB_API_KEY` | TMDB API key or Bearer token |
 | `OMDB_API_KEY` | OMDB API key |
+| `ANTHROPIC_API_KEY` | Optional. Turns on AI features (each reader still opts in). Server-side only |
+| `AI_MONTHLY_BUDGET_USD` | Optional. Monthly AI spending cap across all readers (default `5`) |
+| `AI_MODEL` | Optional. Claude model id (default `claude-opus-5-5`) |
+| `AI_DISABLED` | Optional. `true` switches AI off without removing the key |
 
 > ⚠️ Never commit your `.env` file — it is listed in `.gitignore`
 

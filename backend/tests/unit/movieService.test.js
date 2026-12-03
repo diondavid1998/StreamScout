@@ -314,3 +314,25 @@ describe('sortCatalog', () => {
     expect(items[0].title).toBe(original[0].title);
   });
 });
+
+describe('fetchTitleDetails for the identifier backfill', () => {
+  afterEach(() => { delete global.fetch; });
+
+  it('asks for credits, keywords and the certificate on the same single request', async () => {
+    global.fetch = jest.fn(async () => ({
+      ok: true,
+      status: 200,
+      json: async () => ({ id: 603 }),
+      text: async () => '{"id":603}',
+    }));
+    const { fetchTitleDetails } = require('../../movieService');
+
+    await fetchTitleDetails('movie', 603, { includeExternalIds: true, includeCredits: true });
+
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    const url = new URL(global.fetch.mock.calls[0][0]);
+    expect(url.pathname).toBe('/3/movie/603');
+    expect(url.searchParams.get('append_to_response').split(',').sort())
+      .toEqual(['credits', 'external_ids', 'keywords', 'release_dates']);
+  });
+});
