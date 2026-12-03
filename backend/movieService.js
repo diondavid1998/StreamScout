@@ -608,7 +608,16 @@ async function discoverPage(
   };
 }
 
-async function fetchTitleDetails(mediaType, tmdbId, { includeExternalIds = true } = {}) {
+async function fetchTitleDetails(mediaType, tmdbId, { includeExternalIds = true, includeCredits = false } = {}) {
+  // `includeCredits` is the identifier backfill's shape: everything the
+  // per-title cache stores, on the one request the backfill was already making.
+  // It drops watch/providers, which the backfill never read.
+  if (includeCredits) {
+    return fetchTmdb(`/${mediaType}/${tmdbId}`, {
+      append_to_response: 'credits,external_ids,keywords,release_dates',
+      language: 'en-US',
+    });
+  }
   const appendToResponse = includeExternalIds ? 'external_ids,watch/providers' : 'watch/providers';
 
   return fetchTmdb(`/${mediaType}/${tmdbId}`, {

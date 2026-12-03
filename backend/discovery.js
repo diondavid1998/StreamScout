@@ -31,6 +31,22 @@ const MIN_FILMS_FOR_CONFIDENCE = 3;
 const CONFIDENT_DIARY_FILMS = 30;
 /** How many candidates tier 2 will pay a TMDB call for. */
 const ENRICH_LIMIT = 40;
+const ENRICH_CONCURRENCY = 5;
+
+/** Map with at most `limit` mappers in flight, results in input order. */
+async function mapWithConcurrency(items, limit, mapper) {
+  const results = new Array(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next;
+      next += 1;
+      results[index] = await mapper(items[index], index);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
 /** Share of each batch deliberately outside the reader's usual. */
 const EXPLORATION_SHARE = 0.2;
 /** Passes on one value with no rights before it counts against. */
@@ -501,7 +517,11 @@ async function buildDiscoveryQueue(db, userId, {
   const unknown = hasProfile ? tierOne.filter((entry) => entry.tier !== 2) : [];
   const shortlist = unknown.slice(0, ENRICH_LIMIT);
   const shortlisted = new Set(shortlist.map((entry) => entry.candidate.id));
-  const enriched = await Promise.all(shortlist.map(async (entry) => {
+  // Five at a time, not forty at once. A cold deck used to fire its whole
+  // shortlist at TMDB in one burst — enough on its own to draw the refusals
+  // that trip the breaker every other screen shares. The order mapWithConcurrency
+  // returns is the input's, so nothing downstream changes.
+  const enriched = await mapWithConcurrency(shortlist, ENRICH_CONCURRENCY, async (entry) => {
     if (entry.candidate.mediaType !== 'movie') return entry;
     const tmdbId = parseInt(String(entry.candidate.id).split('-')[1], 10);
     if (!Number.isInteger(tmdbId)) return entry;
@@ -524,7 +544,7 @@ async function buildDiscoveryQueue(db, userId, {
       // rather than the card dropping out — a blunter reason is better than none.
       return entry;
     }
-  }));
+  });
 
   // By identity rather than by slice position: the shortlist is now a filtered
   // subset of `tierOne`, not its head, so `slice(shortlist.length)` would drop

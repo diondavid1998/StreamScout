@@ -13,11 +13,12 @@ const {
   isOmdbRateLimited,
   PLATFORM_CONFIG,
 } = require('./movieService');
-const { ensureTitleCacheTables } = require('./titleCache');
+const { ensureTitleCacheTables, storeDetails, payloadIsCurrent } = require('./titleCache');
 const { ensureCurrentlyWatchingTables } = require('./currentlyWatching');
 const { ensureAnalyticsTables } = require('./analytics');
 const { ensureWatchmodeTables } = require('./watchmode');
 const { ensureDiscoveryTables } = require('./discovery');
+const { ensureAiTables } = require('./ai');
 
 // Nothing in this app refreshes on a clock.
 //
@@ -245,6 +246,15 @@ async function ensureCatalogTables(db) {
     await run(db, `ALTER TABLE catalog_cache_entries ADD COLUMN purchase_on_json TEXT DEFAULT '[]'`);
   } catch { /* column already exists */ }
 
+  // Migrate: runtime in minutes, filled by the identifier backfill from the
+  // detail request it was already making. NULL means "not asked yet", 0 means
+  // "asked, TMDB has none" — the same two-state trick NO_IMDB_ID plays, so a
+  // title with no runtime is not re-queued forever. The sync's upsert does not
+  // name this column, so a refresh keeps what the backfill learned.
+  try {
+    await run(db, `ALTER TABLE catalog_cache_entries ADD COLUMN runtime INTEGER`);
+  } catch { /* column already exists */ }
+
   await run(
     db,
     `CREATE TABLE IF NOT EXISTS catalog_cache_state (
@@ -417,6 +427,7 @@ async function ensureCatalogTables(db) {
   await ensureAnalyticsTables(db);
   await ensureWatchmodeTables(db);
   await ensureDiscoveryTables(db);
+  await ensureAiTables(db);
 
   // Invalidate catalog cache if provider IDs have changed since last deploy
   const versionRow = await get(db, `SELECT value FROM app_settings WHERE key = 'provider_config_version'`);
@@ -1005,6 +1016,49 @@ async function hydrateSavedTitleRatings(db, userId) {
   return hydrationPromise;
 }
 
+/**
+ * Minutes, from a TMDB detail response. 0 when TMDB has none.
+ *
+ * A film carries `runtime`. A series carries `episode_run_time`, which TMDB
+ * has let go empty for most newer shows, so the last aired episode's own
+ * runtime stands in for it.
+ */
+function runtimeFromDetails(details) {
+  const candidates = [
+    details?.runtime,
+    Array.isArray(details?.episode_run_time) ? details.episode_run_time[0] : null,
+    details?.last_episode_to_air?.runtime,
+  ];
+  const minutes = candidates.find((value) => Number.isFinite(value) && value > 0);
+  return minutes ? Math.round(minutes) : 0;
+}
+
+/**
+ * Keep the backfill's detail response in the per-title cache.
+ *
+ * Only a response that actually carries credits is stored: a payload without
+ * them would still look "current" to the detail sheet and leave it with no
+ * cast for good. A row that is already current is left alone — it may hold a
+ * Refresh the user asked for, which this must not quietly replace.
+ */
+async function cacheBackfilledDetails(db, update) {
+  const details = update.details;
+  if (!details || !details.id || !details.credits) return;
+  try {
+    const existing = await get(
+      db,
+      'SELECT payload_json FROM title_details_cache WHERE media_type = ? AND tmdb_id = ?',
+      [update.media_type, update.tmdb_id]
+    );
+    if (existing && payloadIsCurrent(existing.payload_json)) return;
+    await storeDetails(db, update.media_type, update.tmdb_id, details);
+  } catch (error) {
+    // The catalog row is what the backfill is for; a failed side-write to the
+    // detail cache only means the sheet fetches the title itself, as before.
+    console.warn(`Detail cache write skipped for ${update.media_type}-${update.tmdb_id}: ${error.message}`);
+  }
+}
+
 async function backfillScopeIdentifiers(db, scopeKey) {
   if (identifierBackfillLocks.has(scopeKey)) {
     return identifierBackfillLocks.get(scopeKey);
@@ -1033,7 +1087,7 @@ async function backfillScopeIdentifiers(db, scopeKey) {
         `SELECT scope_key, media_type, tmdb_id
          FROM catalog_cache_entries
          WHERE scope_key = ?
-           AND imdb_id IS NULL
+           AND (imdb_id IS NULL OR runtime IS NULL)
          LIMIT ?`,
         [scopeKey, HYDRATION_BATCH_SIZE]
       );
@@ -1045,17 +1099,27 @@ async function backfillScopeIdentifiers(db, scopeKey) {
       let updates;
       try {
         updates = (await mapWithConcurrency(rows, HYDRATION_CONCURRENCY, async (row) => {
+          // One request, as before — but it now carries credits, keywords and
+          // the US certificate alongside the IMDb id. All of it used to be
+          // thrown away here and fetched a second time the moment someone
+          // opened the title; now the detail sheet, the analytics page and
+          // anything that needs to know what a film is about can read it from
+          // SQLite instead.
           const details = await fetchTitleDetails(row.media_type, row.tmdb_id, {
             includeExternalIds: true,
+            includeCredits: true,
           });
 
           // NO_IMDB_ID (not null) when TMDB has no IMDb ID for this title —
           // plenty of smaller TV series and regional films have none. Writing
           // null back would leave the row matching `imdb_id IS NULL`, so the
           // next SELECT would return it again and the loop would never end.
+          // Runtime follows the same rule with 0 as its "asked, none" value.
           return {
             ...row,
-            imdbId: details.external_ids?.imdb_id || NO_IMDB_ID,
+            imdbId: details?.external_ids?.imdb_id || NO_IMDB_ID,
+            runtime: runtimeFromDetails(details),
+            details,
           };
         })).filter(Boolean);
         consecutiveErrors = 0;
@@ -1076,19 +1140,24 @@ async function backfillScopeIdentifiers(db, scopeKey) {
         await run(db, 'BEGIN IMMEDIATE TRANSACTION');
         try {
           for (const update of updates) {
+            // COALESCE keeps an id an earlier pass already resolved: a row
+            // re-queued only for its runtime must not lose a real IMDb id to
+            // a response that happened to lack one.
             await run(
               db,
               `UPDATE catalog_cache_entries
-               SET imdb_id = ?, updated_at = ?
+               SET imdb_id = COALESCE(imdb_id, ?), runtime = ?, updated_at = ?
                WHERE scope_key = ? AND media_type = ? AND tmdb_id = ?`,
               [
                 update.imdbId,
+                update.runtime,
                 new Date().toISOString(),
                 update.scope_key,
                 update.media_type,
                 update.tmdb_id,
               ]
             );
+            await cacheBackfilledDetails(db, update);
           }
           await run(db, 'COMMIT');
         } catch (error) {
@@ -1198,6 +1267,8 @@ async function readCachedCatalog(
     genreFilters = [],
     yearMin = null,
     yearMax = null,
+    runtimeMin = null,
+    runtimeMax = null,
     excludeWatchedForUserId = null,
     excludeWatchlistForUserId = null,
   }
@@ -1249,6 +1320,21 @@ async function readCachedCatalog(
   if (yearMax) {
     filters.push('CAST(year AS INTEGER) <= ?');
     params.push(Number(yearMax));
+  }
+
+  // Running time. A title whose runtime is not known yet (NULL) or that TMDB
+  // has none for (0) is left out of a runtime-filtered list rather than let
+  // in: "under 90 minutes" that quietly includes a three-hour film is worse
+  // than one that is briefly short while the backfill catches up.
+  const runtimeMinValue = Number(runtimeMin);
+  const runtimeMaxValue = Number(runtimeMax);
+  if (runtimeMin !== null && runtimeMin !== undefined && runtimeMin !== '' && Number.isFinite(runtimeMinValue)) {
+    filters.push('runtime > 0 AND runtime >= ?');
+    params.push(runtimeMinValue);
+  }
+  if (runtimeMax !== null && runtimeMax !== undefined && runtimeMax !== '' && Number.isFinite(runtimeMaxValue)) {
+    filters.push('runtime > 0 AND runtime <= ?');
+    params.push(runtimeMaxValue);
   }
 
   // "Hide watched" as a correlated subquery rather than a NOT IN list of every
@@ -1329,7 +1415,7 @@ async function readCachedCatalog(
     `SELECT 1 AS present
      FROM catalog_cache_entries
      WHERE ${whereClause}
-       AND imdb_id IS NULL
+       AND (imdb_id IS NULL OR runtime IS NULL)
      LIMIT 1`,
     params
   );
@@ -1377,6 +1463,9 @@ async function readCachedCatalog(
     originalLanguage: row.original_language,
     genres: JSON.parse(row.genres_json || '[]'),
     imdbId: row.imdb_id,
+    // Minutes, or null while unknown. 0 is storage's "TMDB has none" and means
+    // the same thing to a reader.
+    runtime: row.runtime > 0 ? row.runtime : null,
     ratings: {
       tmdb: row.tmdb_rating,
       imdb: row.rating_imdb,

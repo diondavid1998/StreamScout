@@ -103,6 +103,9 @@ struct CatalogItem: Identifiable {
     /// character name. Only the person filmography endpoint sends it, and a
     /// title can carry more than one (directed and wrote).
     var roles: [String]?
+    /// Running time in minutes, or nil while the server has not learned it
+    /// yet. A series reports one episode's length.
+    var runtime: Int?
 
     /// Media classification derived from the backend's mediaType string.
     var kind: MediaKind { mediaType == "tv" ? .series : .movie }
@@ -111,7 +114,7 @@ struct CatalogItem: Identifiable {
 extension CatalogItem: Decodable {
     enum CodingKeys: String, CodingKey {
         case id, title, mediaType, year, overview, posterUrl, genres, availableOn
-        case purchaseOn, roles
+        case purchaseOn, roles, runtime
         case popularity, tmdbRating, tmdbVotes
         // Backend nests all third-party ratings inside a "ratings" object
         case ratings
@@ -144,6 +147,7 @@ extension CatalogItem: Decodable {
         availableOn = try? c.decode([String].self,  forKey: .availableOn)
         purchaseOn  = try? c.decode([PurchaseOffer].self, forKey: .purchaseOn)
         roles       = try? c.decode([String].self,  forKey: .roles)
+        runtime     = try? c.decode(Int.self,       forKey: .runtime)
         popularity  = try? c.decode(Double.self,    forKey: .popularity)
         tmdbVotes   = try? c.decode(Int.self,       forKey: .tmdbVotes)
 
@@ -1095,6 +1099,23 @@ struct DiscoveryResponse: Decodable {
     let cards: [DiscoveryCard]
     let profile: DiscoveryProfile
     let exhausted: Bool
+
+    private enum CodingKeys: String, CodingKey { case cards, profile, exhausted }
+
+    /// Card by card, so one the app cannot read is dropped on its own.
+    ///
+    /// The synthesized decoder failed the whole response when any single card
+    /// had a field missing or a type it did not expect, and the For You page
+    /// showed an error in place of a deck that was nineteen-twentieths fine.
+    /// The server adds fields to cards as the recommender grows; this keeps an
+    /// older build from going blank the day it does.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let wrapped = try c.decodeIfPresent([FailableDecodable<DiscoveryCard>].self, forKey: .cards) ?? []
+        cards = wrapped.compactMap(\.value)
+        profile = try c.decode(DiscoveryProfile.self, forKey: .profile)
+        exhausted = try c.decodeIfPresent(Bool.self, forKey: .exhausted) ?? false
+    }
 }
 
 // MARK: - Offline snapshots
