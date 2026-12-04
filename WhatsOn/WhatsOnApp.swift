@@ -107,6 +107,35 @@ struct AppTheme: Identifiable, Equatable {
     /// Keeps system chrome — sheets, keyboards, spinners — in step with the palette.
     var colorScheme: ColorScheme { isLight ? .light : .dark }
 
+    /// The redesign's palette, taken from the Figma design system page:
+    /// Canvas #09090E, Surface #16161F, Elevated #1F1D29, Accent #E83D66,
+    /// Violet #8266E8, Text #F7F5FA, muted #9E96AB, border #302E3D. Flat rather
+    /// than meshed: the design has no gradient behind its screens, so every
+    /// mesh point sits on the canvas colour.
+    static let whatsOn = AppTheme(
+        id: "whatson",
+        name: "WhatsOn",
+        background: Color(hex: "#09090E"),
+        surface: Color(hex: "#16161F"),
+        card: Color(hex: "#1F1D29"),
+        accent: Color(hex: "#E83D66"),
+        accentAlt: Color(hex: "#8266E8"),
+        onAccent: Color(hex: "#F7F5FA"),
+        text: Color(hex: "#F7F5FA"),
+        muted: Color(hex: "#9E96AB"),
+        border: Color(hex: "#302E3D"),
+        tv: Color(hex: "#F5AD4D"),
+        meshTopLeading:     Color(hex: "#09090E"),
+        meshTop:            Color(hex: "#09090E"),
+        meshTopTrailing:    Color(hex: "#09090E"),
+        meshLeading:        Color(hex: "#09090E"),
+        meshCenter:         Color(hex: "#09090E"),
+        meshTrailing:       Color(hex: "#09090E"),
+        meshBottomLeading:  Color(hex: "#09090E"),
+        meshBottom:         Color(hex: "#09090E"),
+        meshBottomTrailing: Color(hex: "#09090E")
+    )
+
     static let signatureViolet = AppTheme(
         id: "signature_violet",
         name: "Signature Violet",
@@ -428,6 +457,7 @@ struct AppTheme: Identifiable, Equatable {
     )
 
     static let all: [AppTheme] = [
+        .whatsOn,
         .signatureViolet,
         .midnightBlue,
         .kodachrome,
@@ -443,7 +473,7 @@ struct AppTheme: Identifiable, Equatable {
         .broadsheet
     ]
 
-    static let defaultTheme: AppTheme = .signatureViolet
+    static let defaultTheme: AppTheme = .whatsOn
 
     static func theme(with id: String) -> AppTheme {
         all.first(where: { $0.id == id }) ?? defaultTheme
@@ -513,6 +543,15 @@ extension Color {
     static var mkStrongHairline: Color { ThemeManager.shared.strongHairline }
     static var mkSubtleFill: Color { ThemeManager.shared.subtleFill }
     static var mkPlaceholderFill: Color { ThemeManager.shared.placeholderFill }
+    // The redesign's supporting colours. Fixed rather than per theme: they
+    // tell series apart in charts and give poster tiles and service chips
+    // their tint, and those meanings should not move when the palette does.
+    static let mkViolet = Color(hex: "#8266E8")
+    static let mkTeal = Color(hex: "#33B3A8")
+    static let mkGold = Color(hex: "#F5AD4D")
+    static let mkBlue = Color(hex: "#478AE8")
+    static var mkElevated: Color { ThemeManager.shared.current.card }
+
     static var mkMeshTopLeading: Color { ThemeManager.shared.current.meshTopLeading }
     static var mkMeshTop: Color { ThemeManager.shared.current.meshTop }
     static var mkMeshTopTrailing: Color { ThemeManager.shared.current.meshTopTrailing }

@@ -290,6 +290,9 @@ let PERSON_LENSES: Set<String> = [
 ]
 
 struct AnalyticsView: View {
+    /// True when this is the Diary tab rather than a sheet: no Done button and
+    /// a large title.
+    var embedded = false
     @Environment(AppState.self) private var app
     // Not `@Environment`: see ThemedSheet. Reading the shared manager cannot
     // trap, and still registers the dependency that makes a theme change
@@ -379,11 +382,13 @@ struct AnalyticsView: View {
                 Color.mkBackground.ignoresSafeArea()
                 content
             }
-            .navigationTitle("Diary Analytics")
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(embedded ? "Your film diary" : "Diary Analytics")
+            .navigationBarTitleDisplayMode(embedded ? .large : .inline)
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Done") { dismiss() }.fontWeight(.semibold).foregroundColor(.mkAccent)
+                if !embedded {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        Button("Done") { dismiss() }.fontWeight(.semibold).foregroundColor(.mkAccent)
+                    }
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button {

@@ -227,6 +227,7 @@ final class AppState {
     private let watchlistKey  = "mk_watchlist_ids"
     private let currentKey    = "mk_currently_watching_ids"
     private let themeKey      = "mk_theme_id"
+    private let redesignThemeKey = "mk_redesign_theme_applied"
     private let hideWatchedKey = "mk_hide_watched"
     private let defaults: UserDefaults
 
@@ -256,6 +257,13 @@ final class AppState {
         // Absent means never chosen, which is the default: on.
         hideWatched = defaults.object(forKey: hideWatchedKey) as? Bool ?? true
 
+        // The redesign ships with its own palette. Switch to it once, so a
+        // reader who picked another theme before it existed sees the new look,
+        // then leave their choice alone — Appearance still lists every theme.
+        if !defaults.bool(forKey: redesignThemeKey) {
+            defaults.set(AppTheme.whatsOn.id, forKey: themeKey)
+            defaults.set(true, forKey: redesignThemeKey)
+        }
         let theme = AppTheme.theme(with: defaults.string(forKey: themeKey) ?? AppTheme.defaultTheme.id)
         selectedThemeId = theme.id
         ThemeManager.shared.applyTheme(theme)

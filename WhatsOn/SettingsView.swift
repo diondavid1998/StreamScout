@@ -14,9 +14,14 @@ import UIKit
 
 struct SettingsView: View {
     enum Tab: String { case services, appearance, profile, watched, watchlistTab }
+    /// True when this is the Profile tab rather than a sheet: no Done button,
+    /// a large title, sign-out on the bar, and no Watched/Watchlist tabs,
+    /// which live under My List there.
+    var embedded = false
     @Environment(AppState.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var tab: Tab = .services
+    @State private var confirmSignOut = false
     @Namespace private var tabGlass
 
     var body: some View {
@@ -39,25 +44,41 @@ struct SettingsView: View {
                     .animation(.easeInOut(duration: 0.2), value: tab)
                 }
             }
-            .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(embedded ? "Profile" : "Settings")
+            .navigationBarTitleDisplayMode(embedded ? .large : .inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Done") { dismiss() }.fontWeight(.semibold).foregroundColor(.mkAccent)
+                    if embedded {
+                        Button("Sign out") { confirmSignOut = true }
+                            .fontWeight(.semibold).foregroundColor(.mkAccent)
+                    } else {
+                        Button("Done") { dismiss() }.fontWeight(.semibold).foregroundColor(.mkAccent)
+                    }
                 }
             }
         }
         .themedSheet()
+        .alert("Sign out?", isPresented: $confirmSignOut) {
+            Button("Sign out", role: .destructive) { app.logout() }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    private var tabChoices: [(Tab, String, String)] {
+        let all: [(Tab, String, String)] = [
+            (.services, "play.rectangle.on.rectangle", "Services"),
+            (.appearance, "paintpalette", "Color"),
+            (.profile, "person.crop.circle", "Account"),
+            (.watched, "checkmark.circle", "Watched"),
+            (.watchlistTab, "bookmark.circle", "Watchlist"),
+        ]
+        return embedded ? all.filter { $0.0 != .watched && $0.0 != .watchlistTab } : all
     }
 
     var tabPicker: some View {
         GlassEffectContainer {
             HStack(spacing: 4) {
-                ForEach([(Tab.services, "play.rectangle.on.rectangle", "Services"),
-                         (Tab.appearance, "paintpalette", "Color"),
-                         (Tab.profile, "person.crop.circle", "Profile"),
-                         (Tab.watched, "checkmark.circle", "Watched"),
-                         (Tab.watchlistTab, "bookmark.circle", "Watchlist")], id: \.0.rawValue) { t, icon, label in
+                ForEach(tabChoices, id: \.0.rawValue) { t, icon, label in
                     let isSelected = tab == t
                     Button {
                         withAnimation(.easeInOut(duration: 0.2)) { tab = t }
