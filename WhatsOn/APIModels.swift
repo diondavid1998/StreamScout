@@ -1165,6 +1165,18 @@ enum FeedSnapshot {
     static func clear() { store.clear() }
 }
 
+/// The Currently Watching list as last loaded.
+///
+/// So a failed request on a bad connection shows the reader their shows with
+/// a note, rather than an empty tab that reads as "you follow nothing".
+enum CurrentlyWatchingSnapshot {
+    private static let store = JSONSnapshot(name: "currently-watching")
+    static let signature = "v1"
+    static func save(_ data: Data) { store.save(data, signature: signature) }
+    static func load() -> Data? { store.load(signature: signature) }
+    static func clear() { store.clear() }
+}
+
 /// The analytics page, keyed by the lens and filters it was captured under.
 ///
 /// Worth caching more than the feed is: an imported history changes only when

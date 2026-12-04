@@ -368,6 +368,7 @@ final class AppState {
         // record of what someone has watched.
         FeedSnapshot.clear()
         AnalyticsSnapshot.clear()
+        CurrentlyWatchingSnapshot.clear()
         page = .auth
     }
 }
