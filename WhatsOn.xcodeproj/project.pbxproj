@@ -21,6 +21,7 @@
 		C1A500000000000000000E09 /* YearFilterSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A500000000000000000D09 /* YearFilterSheet.swift */; };
 		C1A500000000000000000E20 /* HomeView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A500000000000000000D20 /* HomeView.swift */; };
 		C1A500000000000000000E21 /* MyListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A500000000000000000D21 /* MyListView.swift */; };
+		C1A500000000000000000E22 /* TonightView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A500000000000000000D22 /* TonightView.swift */; };
 		C1A500000000000000000E0A /* DetailSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A500000000000000000D0A /* DetailSheet.swift */; };
 		C1A500000000000000000E0B /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A500000000000000000D0B /* SettingsView.swift */; };
 		C1A500000000000000000E0C /* ViewHelpers.swift in Sources */ = {isa = PBXBuildFile; fileRef = C1A500000000000000000D0C /* ViewHelpers.swift */; };
@@ -67,6 +68,7 @@
 		C1A500000000000000000D09 /* YearFilterSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YearFilterSheet.swift; sourceTree = "<group>"; };
 		C1A500000000000000000D20 /* HomeView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomeView.swift; sourceTree = "<group>"; };
 		C1A500000000000000000D21 /* MyListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MyListView.swift; sourceTree = "<group>"; };
+		C1A500000000000000000D22 /* TonightView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TonightView.swift; sourceTree = "<group>"; };
 		C1A500000000000000000D0A /* DetailSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DetailSheet.swift; sourceTree = "<group>"; };
 		C1A500000000000000000D0B /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		C1A500000000000000000D0C /* ViewHelpers.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewHelpers.swift; sourceTree = "<group>"; };
@@ -145,6 +147,7 @@
 				C1A500000000000000000D09 /* YearFilterSheet.swift */,
 				C1A500000000000000000D20 /* HomeView.swift */,
 				C1A500000000000000000D21 /* MyListView.swift */,
+				C1A500000000000000000D22 /* TonightView.swift */,
 				C1A500000000000000000D0A /* DetailSheet.swift */,
 				C1A500000000000000000D0B /* SettingsView.swift */,
 				C1A500000000000000000D0C /* ViewHelpers.swift */,
@@ -328,6 +331,7 @@
 				C1A500000000000000000E09 /* YearFilterSheet.swift in Sources */,
 				C1A500000000000000000E20 /* HomeView.swift in Sources */,
 				C1A500000000000000000E21 /* MyListView.swift in Sources */,
+				C1A500000000000000000E22 /* TonightView.swift in Sources */,
 				C1A500000000000000000E0A /* DetailSheet.swift in Sources */,
 				C1A500000000000000000E0B /* SettingsView.swift in Sources */,
 				C1A500000000000000000E0C /* ViewHelpers.swift in Sources */,

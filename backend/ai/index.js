@@ -31,12 +31,14 @@ const Anthropic = require('@anthropic-ai/sdk');
 
 const AnthropicClient = Anthropic.default || Anthropic;
 
-const DEFAULT_MODEL = 'claude-opus-5-5';
+// Haiku only, by the owner's choice: the cheapest current model, and fast
+// enough to answer inside a request someone is waiting on. Not configurable —
+// there is deliberately no setting that can move this to a pricier model.
+const MODEL = 'claude-haiku-5-5';
 const DEFAULT_MONTHLY_BUDGET_USD = 5;
 const DEFAULT_TIMEOUT_MS = 30_000;
 const BREAKER_THRESHOLD = 3;
 const BREAKER_COOLDOWN_MS = 5 * 60 * 1000;
-const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
 
 // US dollars per million tokens. Used for the budget, so where a price is not
 // published here the model is charged at the most expensive row — the cap
@@ -106,7 +108,7 @@ function isConfigured() {
 }
 
 function configuredModel() {
-  return process.env.AI_MODEL || DEFAULT_MODEL;
+  return MODEL;
 }
 
 function monthlyBudgetUsd() {
@@ -272,7 +274,7 @@ async function callStructured(db, {
     throw new AiError('budget', 'This month\'s AI budget is used up.');
   }
 
-  const model = configuredModel();
+  const model = MODEL;
   const request = {
     model,
     max_tokens: maxTokens,
@@ -284,16 +286,11 @@ async function callStructured(db, {
     },
   };
 
-  // Server-side fallback re-runs a declined request on another model instead
-  // of handing back a refusal. Offered on the Opus, Sonnet and Fable lines;
-  // Haiku has none, so the plain endpoint is used there.
-  const supportsFallback = /^claude-(opus|sonnet|fable)-/.test(model);
-
+  // Haiku has no server-side fallback, so a refusal comes back as one and is
+  // handled below like any other answer the feature cannot use.
   let response;
   try {
-    response = supportsFallback
-      ? await getClient().beta.messages.create({ ...request, betas: [FALLBACK_BETA], fallbacks: 'default' })
-      : await getClient().messages.create(request);
+    response = await getClient().messages.create(request);
   } catch (error) {
     if (error instanceof AnthropicClient.RateLimitError) {
       noteFailure();
@@ -344,7 +341,9 @@ async function callStructured(db, {
 function httpStatusFor(error) {
   switch (error?.code) {
     case 'disabled': return 503;
-    case 'no_consent': return 403;
+    // Not 403: the app reads any 403 as an expired session and signs the
+    // reader out. 428 (Precondition Required) says what is actually missing.
+    case 'no_consent': return 428;
     case 'budget':
     case 'breaker':
     case 'rate_limited': return 503;

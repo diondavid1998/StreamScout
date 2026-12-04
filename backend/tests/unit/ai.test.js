@@ -28,7 +28,7 @@ function fakeClient(respond) {
 }
 
 const okResponse = (body = { picks: ['Heat'] }) => ({
-  model: 'claude-opus-5-5',
+  model: 'claude-haiku-5-5',
   stop_reason: 'end_turn',
   content: [{ type: 'text', text: JSON.stringify(body) }],
   usage: { input_tokens: 1000, output_tokens: 200 },
@@ -110,12 +110,13 @@ describe('ai module', () => {
 
     const rows = await all(db, 'SELECT feature, model, input_tokens, output_tokens, cost_usd, outcome FROM ai_usage');
     expect(rows).toHaveLength(1);
-    // 1000 in at $4/M + 200 out at $20/M = $0.008.
-    expect(rows[0]).toMatchObject({ feature: 'test', model: 'claude-opus-5-5', outcome: 'ok' });
-    expect(rows[0].cost_usd).toBeCloseTo(0.008, 6);
+    // Haiku: 1000 in at $0.10/M + 200 out at $0.50/M = $0.0002.
+    expect(rows[0]).toMatchObject({ feature: 'test', model: 'claude-haiku-5-5', outcome: 'ok' });
+    expect(rows[0].cost_usd).toBeCloseTo(0.0002, 8);
   });
 
-  it('asks for structured output and server-side fallback on the default model', async () => {
+  it('always uses Haiku, with structured output, and ignores any model setting', async () => {
+    process.env.AI_MODEL = 'claude-opus-5-5';
     const client = fakeClient(() => okResponse());
     ai.__setClientForTests(client);
     await ai.grantConsent(db, 1);
@@ -123,26 +124,16 @@ describe('ai module', () => {
     await ask();
 
     const [request] = client.calls;
-    expect(request.model).toBe('claude-opus-5-5');
+    expect(request.model).toBe('claude-haiku-5-5');
+    expect(ai.configuredModel()).toBe('claude-haiku-5-5');
     expect(request.output_config.format).toEqual({ type: 'json_schema', schema: SCHEMA });
-    expect(request.fallbacks).toBe('default');
-    expect(request.betas).toEqual(['server-side-fallback-2026-07-01']);
-    // No sampling parameters, no prefill, no thinking budget: all 400 on this model.
+    // Haiku has no server-side fallback; the plain endpoint is used.
+    expect(request).not.toHaveProperty('fallbacks');
+    expect(request).not.toHaveProperty('betas');
+    // No sampling parameters, no prefill, no thinking budget.
     expect(request).not.toHaveProperty('temperature');
     expect(request).not.toHaveProperty('thinking');
     expect(request.messages.map((m) => m.role)).toEqual(['user']);
-  });
-
-  it('uses the plain endpoint, without fallbacks, for a model that has none', async () => {
-    process.env.AI_MODEL = 'claude-haiku-5-5';
-    const client = fakeClient(() => ({ ...okResponse(), model: 'claude-haiku-5-5' }));
-    ai.__setClientForTests(client);
-    await ai.grantConsent(db, 1);
-
-    await ask();
-
-    expect(client.calls[0]).not.toHaveProperty('fallbacks');
-    expect(client.calls[0]).not.toHaveProperty('betas');
   });
 
   it('never puts the account id in what it sends', async () => {
@@ -157,7 +148,7 @@ describe('ai module', () => {
 
   it('treats a refusal as an error, not an answer', async () => {
     ai.__setClientForTests(fakeClient(() => ({
-      model: 'claude-opus-5-5', stop_reason: 'refusal', content: [], usage: { input_tokens: 10, output_tokens: 0 },
+      model: 'claude-haiku-5-5', stop_reason: 'refusal', content: [], usage: { input_tokens: 10, output_tokens: 0 },
     })));
     await ai.grantConsent(db, 1);
 
@@ -168,7 +159,7 @@ describe('ai module', () => {
 
   it('treats a truncated answer as an error', async () => {
     ai.__setClientForTests(fakeClient(() => ({
-      model: 'claude-opus-5-5',
+      model: 'claude-haiku-5-5',
       stop_reason: 'max_tokens',
       content: [{ type: 'text', text: '{"picks": ["He' }],
       usage: { input_tokens: 10, output_tokens: 2048 },
@@ -179,13 +170,13 @@ describe('ai module', () => {
   });
 
   it('stops before calling once the month\'s budget is spent', async () => {
-    process.env.AI_MONTHLY_BUDGET_USD = '0.01';
+    process.env.AI_MONTHLY_BUDGET_USD = '0.0003';
     const client = fakeClient(() => okResponse());
     ai.__setClientForTests(client);
     await ai.grantConsent(db, 1);
 
-    await ask(); // $0.008 — under the cap
-    await ask(); // $0.016 — the call that crosses it is allowed to finish
+    await ask(); // $0.0002 — under the cap
+    await ask(); // $0.0004 — the call that crosses it is allowed to finish
     await expect(ask()).rejects.toMatchObject({ code: 'budget' });
 
     expect(client.calls).toHaveLength(2);
@@ -193,7 +184,7 @@ describe('ai module', () => {
   });
 
   it('counts only this calendar month against the budget', async () => {
-    process.env.AI_MONTHLY_BUDGET_USD = '0.01';
+    process.env.AI_MONTHLY_BUDGET_USD = '0.0003';
     await new Promise((resolve, reject) => db.run(
       `INSERT INTO ai_usage (feature, model, cost_usd, outcome, created_at)
        VALUES ('old', 'claude-opus-5-5', 100, 'ok', '2000-01-15T00:00:00.000Z')`,
@@ -236,7 +227,7 @@ describe('ai module', () => {
 
   it('rejects unreadable output and does not return it', async () => {
     ai.__setClientForTests(fakeClient(() => ({
-      model: 'claude-opus-5-5', stop_reason: 'end_turn',
+      model: 'claude-haiku-5-5', stop_reason: 'end_turn',
       content: [{ type: 'text', text: 'Sure! Here are some films' }],
       usage: { input_tokens: 10, output_tokens: 10 },
     })));

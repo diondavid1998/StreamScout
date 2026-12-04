@@ -1118,6 +1118,89 @@ struct DiscoveryResponse: Decodable {
     }
 }
 
+// MARK: - Tonight
+
+/// What the reader asked for on the Tonight screen, in the server's words.
+struct TonightSlate: Codable, Equatable {
+    var genres: [String] = []
+    var runtime: String = "any"   // any | short | feature | epic
+    var crew: String = "any"      // any | solo | date | family | friends
+    var tone: String = "any"      // any | light | dark
+    var scale: String = "any"     // any | cosy | epic
+    var mediaType: String = "all" // all | movie | tv
+
+    var asBody: [String: Any] {
+        ["genres": genres, "runtime": runtime, "crew": crew, "tone": tone, "scale": scale, "mediaType": mediaType]
+    }
+}
+
+struct TonightPick: Decodable, Identifiable {
+    var id: String { itemId }
+    let rank: Int
+    let itemId: String
+    let title: String
+    let year: Int?
+    let mediaType: String?
+    let posterUrl: String?
+    let overview: String?
+    let genres: [String]
+    let runtime: Int?
+    let availableOn: [String]
+    let purchaseOn: [PurchaseOffer]?
+    /// Why it is here, strongest first. With Ask, the first line is the
+    /// model's own sentence about this title.
+    let why: [String]
+    let hiddenGem: Bool
+    let onWatchlist: Bool
+
+    var runtimeText: String? {
+        guard let runtime, runtime > 0 else { return nil }
+        let h = runtime / 60, m = runtime % 60
+        return h > 0 ? "\(h)h \(String(format: "%02d", m))m" : "\(m)m"
+    }
+
+    var asCatalogItem: CatalogItem {
+        CatalogItem(
+            id: itemId, title: title, mediaType: mediaType, year: year, overview: overview,
+            posterUrl: posterUrl, genres: genres, availableOn: availableOn, purchaseOn: purchaseOn
+        )
+    }
+}
+
+struct TonightResponse: Decodable {
+    let slate: TonightSlate
+    let picks: [TonightPick]
+    let gems: [TonightPick]
+    /// Ask only: the model's one-line read of the request.
+    let summary: String?
+    /// Ask only: false when the model could not choose and the ranked list
+    /// stood in for it.
+    let aiPicked: Bool?
+    /// Ask only: the request matched nothing as read, so it was widened.
+    let loosened: Bool?
+
+    private enum CodingKeys: String, CodingKey { case slate, picks, gems, summary, aiPicked, loosened }
+
+    /// Pick by pick, so one the app cannot read is dropped on its own.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        slate = (try? c.decode(TonightSlate.self, forKey: .slate)) ?? TonightSlate()
+        picks = ((try? c.decode([FailableDecodable<TonightPick>].self, forKey: .picks)) ?? []).compactMap(\.value)
+        gems = ((try? c.decode([FailableDecodable<TonightPick>].self, forKey: .gems)) ?? []).compactMap(\.value)
+        summary = try? c.decode(String.self, forKey: .summary)
+        aiPicked = try? c.decode(Bool.self, forKey: .aiPicked)
+        loosened = try? c.decode(Bool.self, forKey: .loosened)
+    }
+}
+
+/// Whether the server can answer in words, and whether this reader said yes.
+struct AIStatus: Decodable {
+    let configured: Bool
+    let consented: Bool
+    let available: Bool
+    let budgetExhausted: Bool
+}
+
 // MARK: - Offline snapshots
 
 /// The last successful response for one screen, kept on disk so it shows
