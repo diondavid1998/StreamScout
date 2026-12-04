@@ -14,9 +14,14 @@ import UIKit
 
 struct SettingsView: View {
     enum Tab: String { case services, appearance, profile, watched, watchlistTab }
+    /// True when this is the Profile tab rather than a sheet: no Done button,
+    /// a large title, sign-out on the bar, and no Watched/Watchlist tabs,
+    /// which live under My List there.
+    var embedded = false
     @Environment(AppState.self) private var app
     @Environment(\.dismiss) private var dismiss
     @State private var tab: Tab = .services
+    @State private var confirmSignOut = false
     @Namespace private var tabGlass
 
     var body: some View {
@@ -39,25 +44,41 @@ struct SettingsView: View {
                     .animation(.easeInOut(duration: 0.2), value: tab)
                 }
             }
-            .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
+            .navigationTitle(embedded ? "Profile" : "Settings")
+            .navigationBarTitleDisplayMode(embedded ? .large : .inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Done") { dismiss() }.fontWeight(.semibold).foregroundColor(.mkAccent)
+                    if embedded {
+                        Button("Sign out") { confirmSignOut = true }
+                            .fontWeight(.semibold).foregroundColor(.mkAccent)
+                    } else {
+                        Button("Done") { dismiss() }.fontWeight(.semibold).foregroundColor(.mkAccent)
+                    }
                 }
             }
         }
         .themedSheet()
+        .alert("Sign out?", isPresented: $confirmSignOut) {
+            Button("Sign out", role: .destructive) { app.logout() }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    private var tabChoices: [(Tab, String, String)] {
+        let all: [(Tab, String, String)] = [
+            (.services, "play.rectangle.on.rectangle", "Services"),
+            (.appearance, "paintpalette", "Color"),
+            (.profile, "person.crop.circle", "Account"),
+            (.watched, "checkmark.circle", "Watched"),
+            (.watchlistTab, "bookmark.circle", "Watchlist"),
+        ]
+        return embedded ? all.filter { $0.0 != .watched && $0.0 != .watchlistTab } : all
     }
 
     var tabPicker: some View {
         GlassEffectContainer {
             HStack(spacing: 4) {
-                ForEach([(Tab.services, "play.rectangle.on.rectangle", "Services"),
-                         (Tab.appearance, "paintpalette", "Color"),
-                         (Tab.profile, "person.crop.circle", "Profile"),
-                         (Tab.watched, "checkmark.circle", "Watched"),
-                         (Tab.watchlistTab, "bookmark.circle", "Watchlist")], id: \.0.rawValue) { t, icon, label in
+                ForEach(tabChoices, id: \.0.rawValue) { t, icon, label in
                     let isSelected = tab == t
                     Button {
                         withAnimation(.easeInOut(duration: 0.2)) { tab = t }
@@ -901,6 +922,9 @@ struct CurrentlyWatchingTabView: View {
     @State private var isClearing = false
     @State private var confirmClear = false
     @State private var newEpisodesOnly = false
+    /// Why the last load failed, when it did. Shown instead of the empty state:
+    /// a list that could not be fetched is not a list with nothing in it.
+    @State private var loadError: String?
 
     /// Filtered locally: the server already sorts new-first, and a round trip
     /// for a toggle the user may flip twice is not worth the latency.
@@ -976,8 +1000,21 @@ struct CurrentlyWatchingTabView: View {
 
     var content: some View {
         Group {
-            if isLoading {
+            if isLoading && items.isEmpty {
                 VStack { Spacer(); ProgressView().tint(.mkAccent); Spacer() }
+            } else if items.isEmpty, let loadError {
+                VStack(spacing: 12) {
+                    Spacer()
+                    Image(systemName: "wifi.exclamationmark").font(.system(size: 44)).foregroundColor(.mkMuted)
+                    Text("Couldn't load your shows").font(.title3).bold().foregroundColor(.mkMuted)
+                    Text(loadError)
+                        .font(.subheadline).foregroundColor(.mkMuted.opacity(0.7))
+                        .multilineTextAlignment(.center).padding(.horizontal, 40)
+                    Button("Try again") { Task { await load() } }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.mkAccent)
+                    Spacer()
+                }
             } else if items.isEmpty {
                 emptyState(
                     icon: "play.tv",
@@ -992,6 +1029,14 @@ struct CurrentlyWatchingTabView: View {
                 )
             } else {
                 List {
+                    if loadError != nil {
+                        // The saved copy is on screen; say it may be out of date.
+                        Label("Showing your saved list. Couldn't reach the server; pull to retry.",
+                              systemImage: "wifi.exclamationmark")
+                            .font(.caption)
+                            .foregroundColor(.orange)
+                            .listRowBackground(Color.orange.opacity(0.08))
+                    }
                     ForEach(visible) { item in
                         showRow(item)
                     }
@@ -999,6 +1044,7 @@ struct CurrentlyWatchingTabView: View {
                 }
                 .listStyle(.plain)
                 .background(Color.mkBackground)
+                .refreshable { await load() }
             }
         }
         .task { await load() }
@@ -1058,12 +1104,30 @@ struct CurrentlyWatchingTabView: View {
 
     @MainActor func load() async {
         isLoading = true
-        if let resp: CurrentlyWatchingResponse = try? await APIService.shared.get(
-            "/currently-watching", token: app.token
-        ) {
-            let loaded = resp.items ?? []
+        // The saved copy first, so the tab is never blank while the request is
+        // out, and still has something on it if the request fails.
+        if items.isEmpty,
+           let data = CurrentlyWatchingSnapshot.load(),
+           let saved = try? JSONDecoder().decode(CurrentlyWatchingResponse.self, from: data) {
+            items = saved.items ?? []
+        }
+        do {
+            let result: (value: CurrentlyWatchingResponse, data: Data) =
+                try await APIService.shared.getWithData("/currently-watching", token: app.token)
+            let loaded = result.value.items ?? []
             items = loaded
+            loadError = nil
+            CurrentlyWatchingSnapshot.save(result.data)
             app.replaceCurrentlyWatchingIds(loaded.map { $0.itemId })
+        } catch APIError.unauthorized {
+            app.logout()
+        } catch {
+            // This used to be `try?`, which turned every failure (no network, a
+            // host that would not resolve, a server error) into an empty list
+            // with "Nothing in progress" on it.
+            // Leaving the tab cancels the request; that is not a failure.
+            if Task.isCancelled { isLoading = false; return }
+            loadError = (error as? APIError)?.errorDescription ?? error.localizedDescription
         }
         isLoading = false
     }
@@ -1092,6 +1156,7 @@ struct CurrentlyWatchingTabView: View {
                 "/currently-watching", token: app.token
             )
             app.replaceCurrentlyWatchingIds([])
+            CurrentlyWatchingSnapshot.clear()
         } catch let err as APIError {
             items = previous
             if case .unauthorized = err { app.logout() }

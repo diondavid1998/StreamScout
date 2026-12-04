@@ -10,39 +10,42 @@ import SwiftUI
 // MARK: - Catalog
 
 struct CatalogView: View {
+    /// The redesign's five tabs. Explore is the catalog this screen has always
+    /// been; the others host the screens that used to sit behind toolbar
+    /// buttons (Diary, Profile) or take a tab each (the three lists).
     enum MainTab: String, CaseIterable, Identifiable {
-        case discover
-        case forYou
-        case watching
-        case watched
-        case watchlist
+        case home
+        case explore
+        case diary
+        case myList
+        case profile
 
         var id: String { rawValue }
         var label: String {
             switch self {
-            case .discover: return "Discover"
-            case .forYou: return "For You"
-            case .watching: return "Watching"
-            case .watched: return "Watched"
-            case .watchlist: return "Watchlist"
+            case .home: return "Home"
+            case .explore: return "Explore"
+            case .diary: return "Diary"
+            case .myList: return "My List"
+            case .profile: return "Profile"
             }
         }
         var systemImage: String {
             switch self {
-            case .discover: return "safari"
-            case .forYou: return "sparkles"
-            case .watching: return "play.tv"
-            case .watched: return "checkmark.circle"
-            case .watchlist: return "bookmark"
+            case .home: return "house"
+            case .explore: return "magnifyingglass"
+            case .diary: return "book.closed"
+            case .myList: return "heart"
+            case .profile: return "person.crop.circle"
             }
         }
-        var title: String {
+        var selectedImage: String {
             switch self {
-            case .discover: return "Streaming Catalog"
-            case .forYou: return "For You"
-            case .watching: return "Currently Watching"
-            case .watched: return "Watched"
-            case .watchlist: return "Watchlist"
+            case .home: return "house.fill"
+            case .explore: return "magnifyingglass"
+            case .diary: return "book.closed.fill"
+            case .myList: return "heart.fill"
+            case .profile: return "person.crop.circle.fill"
             }
         }
     }
@@ -56,13 +59,13 @@ struct CatalogView: View {
         static let tabBarBottomMargin: CGFloat = 24
         static let feedBottomGap: CGFloat = 16
 
-        static var feedBottomInset: CGFloat {
-            tabBarHeight + tabBarBottomMargin + feedBottomGap
-        }
+        // The tab bar is a solid strip in the safe-area inset now, not a
+        // floating pill over the content, so the feed only needs its own gap.
+        static var feedBottomInset: CGFloat { feedBottomGap }
     }
 
     @Environment(AppState.self) private var app
-    @State private var mainTab: MainTab = .discover
+    @State private var mainTab: MainTab = .home
     @Namespace private var tabGlass
     @State private var movies: [CatalogItem] = []
     @State private var meta: CatalogMeta?
@@ -119,25 +122,23 @@ struct CatalogView: View {
             ambientBackdrop
 
             VStack(spacing: 0) {
-                topBar.padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 10)
-                if mainTab == .discover {
-                    searchBar
-                    if !isSearchActive { filterBar.padding(.bottom, 8) }
-                }
-                Divider().overlay(Color.mkBorder)
-
                 Group {
                     switch mainTab {
-                    case .discover:
-                        discoverContent
-                    case .forYou:
-                        DiscoveryView().environment(app)
-                    case .watching:
-                        CurrentlyWatchingTabView().environment(app)
-                    case .watched:
-                        WatchedOnlyTabView().environment(app)
-                    case .watchlist:
-                        WatchlistOnlyTabView().environment(app)
+                    case .home:
+                        HomeView(onOpenProfile: { select(.profile) }).environment(app)
+                    case .explore:
+                        VStack(spacing: 0) {
+                            topBar.padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 6)
+                            searchBar
+                            if !isSearchActive { filterBar.padding(.bottom, 8) }
+                            discoverContent
+                        }
+                    case .diary:
+                        AnalyticsView(embedded: true).environment(app)
+                    case .myList:
+                        MyListView().environment(app)
+                    case .profile:
+                        SettingsView(embedded: true).environment(app)
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -180,8 +181,11 @@ struct CatalogView: View {
             await fetch()
             startPollingIfNeeded()
         }
-        .onChange(of: mainTab) { _, tab in
-            if tab != .discover {
+        .onChange(of: mainTab) { previous, tab in
+            // Services and languages are edited on Profile now, so coming back
+            // to the catalog from there is when it may need building afresh.
+            if previous == .profile && tab == .explore { page = 1; Task { await fetch() } }
+            if tab != .explore {
                 isSearchActive = false
                 searchTask?.cancel()
                 pollingTask?.cancel()
@@ -190,7 +194,7 @@ struct CatalogView: View {
             }
         }
         .onChange(of: showSettingsView) { _, open in
-            if !open && mainTab == .discover { page = 1; Task { await fetch() } }
+            if !open && mainTab == .explore { page = 1; Task { await fetch() } }
         }
         .sensoryFeedback(.selection, trigger: mainTab)
         .onDisappear { pollingTask?.cancel(); searchTask?.cancel() }
@@ -282,87 +286,68 @@ struct CatalogView: View {
         }
     }
 
+    /// Explore's header, from the redesign: the screen's name large on the
+    /// left, the catalog's refresh on the right.
     var topBar: some View {
         HStack(alignment: .center, spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("🎬 \(Brand.wordmark)")
-                    .font(.caption2.weight(.semibold)).tracking(0.5)
-                    .foregroundColor(.mkAccent)
-                Text(mainTab.title)
-                    .font(.title3.weight(.bold)).foregroundColor(.mkText)
-            }
+            Text("Explore")
+                .font(.title.weight(.bold))
+                .foregroundColor(.mkText)
             Spacer()
-            if mainTab == .discover {
-                IconButton(icon: "arrow.clockwise", spinning: isLoading) { Task { await fetch() } }
-            }
-            IconButton(icon: "chart.bar.xaxis") { showAnalytics = true }
-            IconButton(icon: "gearshape.fill") { showSettingsView = true }
-            IconButton(icon: "rectangle.portrait.and.arrow.right") { showLogoutAlert = true }
+            IconButton(icon: "arrow.clockwise", spinning: isLoading) { Task { await fetch() } }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
     }
 
-    /// A floating pill tab bar. The capsule itself is the glass surface —
-    /// no full-width plate behind it, so nothing balloons the safe-area inset.
+    func select(_ tab: MainTab) {
+        withAnimation(.easeInOut(duration: 0.2)) { mainTab = tab }
+    }
+
+    /// The redesign's tab bar: a solid strip on the surface colour under a
+    /// hairline, five equal tabs, and a short accent bar over the one that is
+    /// selected.
     var dockedTabBar: some View {
-        GlassEffectContainer {
-            HStack(spacing: 3) {
+        VStack(spacing: 0) {
+            Rectangle().fill(Color.mkBorder).frame(height: 1)
+            HStack(spacing: 0) {
                 ForEach(MainTab.allCases) { tab in
                     let isSelected = mainTab == tab
-                    Button {
-                        withAnimation(.spring(response: 0.35, dampingFraction: 0.78)) {
-                            mainTab = tab
+                    Button { select(tab) } label: {
+                        VStack(spacing: 4) {
+                            Image(systemName: isSelected ? tab.selectedImage : tab.systemImage)
+                                .font(.system(size: 20, weight: .medium))
+                                .foregroundStyle(isSelected ? Color.mkAccent : Color.mkMuted)
+                                .frame(height: 24)
+                            Text(tab.label)
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(isSelected ? Color.mkText : Color.mkMuted)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
                         }
-                    } label: {
-                        HStack(spacing: 7) {
-                            Image(systemName: tab.systemImage)
-                                .font(.body.weight(.medium))
+                        .frame(maxWidth: .infinity)
+                        .padding(.top, 9)
+                        .padding(.bottom, 4)
+                        .overlay(alignment: .top) {
                             if isSelected {
-                                Text(tab.label)
-                                    .font(.footnote.weight(.semibold))
-                                    .lineLimit(1)
-                                    // Shrinks rather than pushes. `fixedSize`
-                                    // let the longest label ("Watchlist") set
-                                    // the bar's width no matter how little room
-                                    // was left for it.
-                                    .minimumScaleFactor(0.8)
-                                    .transition(.opacity.combined(with: .blurReplace))
+                                Capsule()
+                                    .fill(Color.mkAccent)
+                                    .frame(width: 16, height: 2)
+                                    .offset(y: -1)
                             }
                         }
-                        .foregroundStyle(isSelected ? Color.mkText : Color.mkMuted)
-                        .frame(height: Layout.tabItemHeight)
-                        .padding(.horizontal, isSelected ? 14 : 10)
-                        // The minimum applies *after* the padding, not before
-                        // it. Before, it was 56pt of frame plus 8pt of padding
-                        // on each side — 72pt for an icon-only tab, which put
-                        // four tabs at 396pt on a 393pt phone and five at 471pt.
-                        // 44pt is the touch target Apple asks for and all this
-                        // needs to be.
-                        .frame(minWidth: 44)
-                        .contentShape(Capsule())
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .glassEffect(
-                        isSelected ? .regular.tint(Color.mkAccent).interactive() : .clear,
-                        in: Capsule()
-                    )
-                    .glassEffectID(tab.id, in: tabGlass)
+                    .accessibilityLabel(tab.label)
+                    .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
+            .padding(.horizontal, 14)
         }
-        .padding(Layout.tabBarPadding)
-        // The bar scales with the reader's text setting like everything else,
-        // but only so far. Its height is a fixed constant and five tabs have to
-        // fit across the screen, so past this the labels would be clipped rather
-        // than read — which helps nobody. Everything the bar leads to scales the
-        // whole way; this is the one place with a ceiling.
+        .background(Color.mkSurface.ignoresSafeArea(edges: .bottom))
+        // Five tabs have to fit across the screen, so the labels scale only so
+        // far; everything the bar leads to scales the whole way.
         .dynamicTypeSize(...DynamicTypeSize.xxLarge)
-        .glassEffect(.regular, in: Capsule())
-        // No .clipShape — glassEffect already shapes the bar, and clipShape
-        // kills hit-testing at the rounded ends of outer tabs.
-        .padding(.horizontal, 20)
-        .padding(.bottom, Layout.tabBarBottomClearance)
     }
 
     /// One glass rail carrying plain chips, rather than a glass surface holding
@@ -538,7 +523,7 @@ struct CatalogView: View {
     var searchBar: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundColor(.mkMuted)
-            TextField("Search any movie or show…", text: $searchText)
+            TextField("Movies, shows, people…", text: $searchText)
                 .foregroundColor(.mkText)
                 .autocorrectionDisabled()
                 .onChange(of: searchText) { _, text in
@@ -575,11 +560,15 @@ struct CatalogView: View {
                 }
             }
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .glassSurface(radius: 14)
         .padding(.horizontal, 16)
-        .padding(.bottom, 8)
+        .frame(minHeight: 48)
+        .background(Color.mkSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .stroke(Color.mkBorder, lineWidth: 1)
+        )
+        .padding(.horizontal, 18)
+        .padding(.bottom, 10)
     }
 
     var searchContent: some View {
