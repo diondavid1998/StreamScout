@@ -32,24 +32,32 @@ struct InsightsSections: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            if let line = insights.tasteLine { tasteLineCard(line) }
-            if let genres = insights.genres, !genres.genres.isEmpty { genreScorecard(genres) }
-            if let crowd = insights.crowd { crowdCard(crowd) }
-            if let sure = insights.sureThings, !sure.people.isEmpty { sureThingsCard(sure) }
-            if let picks = insights.picks, !picks.films.isEmpty { picksCard(picks) }
-            if let spots = insights.blindSpots, !spots.isEmpty { blindSpotsCard(spots) }
-            if let style = insights.ratingStyle { ratingStyleCard(style) }
-            if let facts = insights.facts, !facts.isEmpty { factsCard(facts) }
-            if let pairs = insights.genrePairs { pairsCard(pairs) }
-            if let threads = insights.hiddenThreads, !threads.people.isEmpty { threadsCard(threads) }
-            if let services = insights.services, !services.services.isEmpty { servicesCard(services) }
-            if let saved = insights.savedVsWatched { savedCard(saved) }
-            if let bests = insights.genreBests, !bests.isEmpty { bestsCard(bests) }
-            if let surprises = insights.surprises { surprisesCard(surprises) }
-            if let likes = insights.likesVsStars { likesCard(likes) }
-            if let sequels = insights.sequels { sequelsCard(sequels) }
-            if let themes = insights.themes, !themes.isEmpty { themesCard(themes) }
-            if let discover = insights.discover, !discover.genres.isEmpty { discoverCard(discover) }
+            // In the order the questions were ranked: the core answers first,
+            // then the ones worth a look, then the ones for fun.
+            Group {
+                if let line = insights.tasteLine { tasteLineCard(line) }
+                if let genres = insights.genres, !genres.genres.isEmpty { genreScorecard(genres) }
+                if let crowd = insights.crowd { crowdCard(crowd) }
+                if let sure = insights.sureThings, !sure.people.isEmpty { sureThingsCard(sure) }
+                if let picks = insights.picks, !picks.films.isEmpty { picksCard(picks) }
+                if let spots = insights.blindSpots, !spots.isEmpty { blindSpotsCard(spots) }
+                if let style = insights.ratingStyle { ratingStyleCard(style) }
+            }
+            Group {
+                if let facts = insights.facts, !facts.isEmpty { factsCard(facts) }
+                if let pairs = insights.genrePairs { pairsCard(pairs) }
+                if let threads = insights.hiddenThreads, !threads.people.isEmpty { threadsCard(threads) }
+                if let services = insights.services, !services.services.isEmpty { servicesCard(services) }
+                if let saved = insights.savedVsWatched { savedCard(saved) }
+            }
+            Group {
+                if let bests = insights.genreBests, !bests.isEmpty { bestsCard(bests) }
+                if let surprises = insights.surprises { surprisesCard(surprises) }
+                if let likes = insights.likesVsStars { likesCard(likes) }
+                if let sequels = insights.sequels { sequelsCard(sequels) }
+                if let themes = insights.themes, !themes.isEmpty { themesCard(themes) }
+                if let discover = insights.discover, !discover.genres.isEmpty { discoverCard(discover) }
+            }
         }
     }
 
@@ -77,7 +85,7 @@ struct InsightsSections: View {
     // MARK: Genre scorecard
 
     private func genreScorecard(_ card: InsightGenreScorecard) -> some View {
-        let scale = max(card.genres.compactMap { $0.delta.map(abs) }.max() ?? 1, 0.5)
+        let scale = max(card.genres.compactMap { genre in genre.delta.map { abs($0) } }.max() ?? 1, 0.5)
         return VStack(alignment: .leading, spacing: 8) {
             sectionHeader("Your genres", note: summary.meanRating.map { "vs your \(stars($0)) average" })
             rowsCard(card.genres) { genre in
@@ -184,7 +192,7 @@ struct InsightsSections: View {
                 }
                 .buttonStyle(.plain)
             }
-            caption("Directors and lead actors with three or more rated films, nearly all at \(stars(sure.hitLine)) or more.")
+            caption("Directors and actors with three or more rated films, at least three in four of them at \(stars(sure.hitLine)) or more.")
         }
     }
 

@@ -1533,8 +1533,9 @@ function buildCrowdSplits(rated, offset) {
 }
 
 /**
- * Directors and lead actors who rarely miss: names with three or more rated
- * films, most of them at or above the line. The line moves up for a generous
+ * Directors and actors who rarely miss: names with three or more rated films,
+ * at least three in four of them at or above the line. Actors are counted on
+ * the same billed cast as the Cast lens, so the two agree on film counts. The line moves up for a generous
  * rater, for whom a 4 is an ordinary score rather than a good one.
  */
 function buildSureThings(rated, userMean) {
