@@ -360,6 +360,13 @@ struct AnalyticsView: View {
     /// one of the people lenses.
     @State private var openPerson: PersonRef?
 
+    /// A watchlist film opened from "What to watch next".
+    @State private var openFilm: CatalogItem?
+
+    /// Whether the overview's older sections — budget, certificates, the top
+    /// lists of every lens — are expanded below the insights.
+    @State private var showMore = false
+
     /// Above and below the reader's own average. Fixed mid-tones rather than
     /// `.green`/`.orange`, which sit outside every palette and read differently
     /// on a light ground than a dark one.
@@ -423,6 +430,9 @@ struct AnalyticsView: View {
         .onChange(of: theme.current.id) { renderedCard = nil }
         .sheet(item: $renderedCard) { card in
             ShareCardSheet(card: card)
+        }
+        .sheet(item: $openFilm) { film in
+            DetailSheet(movie: film).environment(app)
         }
         .sheet(item: $openPerson) { person in
             PersonMoviesSheet(person: person) {
@@ -689,16 +699,22 @@ struct AnalyticsView: View {
         } else {
             switch a.dimension {
             case "overview":
-                summaryTiles(a)
-                if let profile = a.profile { profileSections(profile) }
-                if let rating = a.rating { ratingChart(rating) }
-                if let quadrant = a.quadrant { quadrantChart(quadrant) }
-                // Shown here too when saved films are waiting: the watchlist card
-                // is on this lens, and until those are looked up they are not on
-                // the real watchlist either.
-                if (a.coverage.pendingWatchlist ?? 0) > 0 { lookupPrompt(a) }
-                if let watchlist = a.watchlist { watchlistCard(watchlist) }
-                if let highlights = a.highlights { highlightCards(highlights) }
+                if let insights = a.insights {
+                    insightsOverview(a, insights)
+                } else {
+                    // A history too thin for insights, or a server that
+                    // predates them: the overview as it was.
+                    summaryTiles(a)
+                    if let profile = a.profile { profileSections(profile) }
+                    if let rating = a.rating { ratingChart(rating) }
+                    if let quadrant = a.quadrant { quadrantChart(quadrant) }
+                    // Shown here too when saved films are waiting: the watchlist card
+                    // is on this lens, and until those are looked up they are not on
+                    // the real watchlist either.
+                    if (a.coverage.pendingWatchlist ?? 0) > 0 { lookupPrompt(a) }
+                    if let watchlist = a.watchlist { watchlistCard(watchlist) }
+                    if let highlights = a.highlights { highlightCards(highlights) }
+                }
             case "ratings":
                 summaryTiles(a)
                 if let rating = a.rating { ratingDetail(rating) }
@@ -714,6 +730,75 @@ struct AnalyticsView: View {
                 } else if let collection = a.collection {
                     tagList(collection)
                 }
+            }
+        }
+    }
+
+    // MARK: Overview
+
+    /// The overview as a set of answers: headline numbers, then the insights,
+    /// then the older distributions and top lists folded away below them.
+    ///
+    /// The lookup prompt moves to the top because nearly every insight needs
+    /// the film database — an unresolved history would otherwise show a short
+    /// page with no hint of why.
+    @ViewBuilder
+    private func insightsOverview(_ a: AnalyticsResponse, _ insights: AnalyticsInsights) -> some View {
+        headlineTiles(a, insights)
+        if a.coverage.totalPending > 0 { lookupPrompt(a) }
+        InsightsSections(
+            insights: insights,
+            summary: a.summary,
+            onFilter: { key, value in
+                filters[key] = value
+                reload()
+            },
+            onPerson: { openPerson = $0 },
+            onFilm: { openFilm = $0 }
+        )
+        moreAboutHistory(a)
+    }
+
+    private func headlineTiles(_ a: AnalyticsResponse, _ insights: AnalyticsInsights) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 148), spacing: 10)], spacing: 10) {
+            tile("Films", "\(a.summary.films)",
+                 detail: a.scope.filtered
+                    ? "of \(a.scope.filmsTotal)"
+                    : (a.summary.runtimeMinutes > 0 ? "\(hours(a.summary.runtimeMinutes)) watched" : nil))
+            tile("Your average", a.summary.meanRating.map { String(format: "%.2f★", $0) } ?? "—",
+                 detail: "\(a.summary.rated) rated")
+            tile("Versus the crowd", offsetLabel(a.summary.tasteOffset),
+                 detail: (a.summary.comparedOn ?? 0) > 0 ? "over \(a.summary.comparedOn ?? 0) films" : "not compared yet")
+            tile("4★ or more", insights.ratingStyle?.highShare.map { "\($0)%" } ?? "—",
+                 detail: "of your ratings")
+        }
+    }
+
+    /// Everything the overview used to lead with, one tap away rather than
+    /// gone: some readers will want the budget bars, and the top lists are
+    /// still the quickest way into a lens.
+    private func moreAboutHistory(_ a: AnalyticsResponse) -> some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) { showMore.toggle() }
+            } label: {
+                HStack {
+                    Text("More about your history")
+                        .font(.headline).foregroundColor(.mkText)
+                    Spacer()
+                    Image(systemName: showMore ? "chevron.up" : "chevron.down")
+                        .font(.caption.weight(.bold)).foregroundColor(.mkAccent)
+                }
+                .padding(14)
+                .background(Color.mkSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint(showMore ? "Hides budget, certificates and top lists" : "Shows budget, certificates and top lists")
+            if showMore {
+                if let profile = a.profile { profileSections(profile) }
+                if let rating = a.rating { ratingChart(rating) }
+                if let watchlist = a.watchlist { watchlistCard(watchlist) }
+                if let highlights = a.highlights { highlightCards(highlights) }
             }
         }
     }
