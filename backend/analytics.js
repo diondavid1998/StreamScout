@@ -404,6 +404,34 @@ function toPeople(list) {
   )).filter((p) => p.label);
 }
 
+/**
+ * How far down a film's billing an actor still counts toward their own record.
+ *
+ * The cache keeps twenty-five names per film so the detail sheet and the
+ * person pages have a full cast to draw on. Counting all of them here put
+ * bit parts on the same footing as leads: someone with a line in a dozen big
+ * films you loved came out as one of your highest-rated actors, ahead of
+ * people who carried the films. TMDB orders the cast by billing, so the leads
+ * and the main supporting roles come first; ten covers those on an ensemble
+ * film and leaves out the walk-ons below them.
+ */
+const CAST_BILLING_DEPTH = 10;
+
+/** Character credits TMDB marks as uncredited: cameos and extras. */
+const UNCREDITED = /\buncredited\b/i;
+
+/**
+ * The part of a cast list that counts toward the Cast lens, its filter and
+ * every insight built on actors: the top of the billing, minus uncredited
+ * appearances wherever they sit in it.
+ */
+function billedCast(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .slice(0, CAST_BILLING_DEPTH)
+    .filter((person) => !(person && typeof person === 'object' && UNCREDITED.test(person.character || '')));
+}
+
 function mapDiaryRows(rows) {
   // Every viewing of a film carries the same payload, so parse it once and let
   // the rewatches share the result. This saves the repeated parse and, because
@@ -416,8 +444,9 @@ function mapDiaryRows(rows) {
     let parsed = null;
     try { parsed = JSON.parse(json); } catch { /* ignore */ }
     // Derived once per film for the same reason: `cast` is the largest array in
-    // the payload and every section that reads it wants the same shape.
-    if (parsed) parsed.castPeople = toPeople(parsed.cast);
+    // the payload and every section that reads it wants the same shape. Only
+    // the billed roles count — see `billedCast`.
+    if (parsed) parsed.castPeople = toPeople(billedCast(parsed.cast));
     detailsByItem.set(itemId, parsed);
     return parsed;
   };
@@ -1214,6 +1243,1051 @@ function buildProfile(rows) {
   return { reach, scale, certifications, franchise, engagement };
 }
 
+// ── Insights: the overview's answers ────────────────────────────────────────
+//
+// Everything above ranks one lens at a time and leaves the reader to draw the
+// conclusion. The blocks below draw it: which genres you rate above your own
+// average, where you part company with the crowd, who never lets you down,
+// what on your watchlist fits, and so on. Each one is computed over the same
+// filtered rows as the rest of the page, and each returns null rather than an
+// empty shell when the history is too thin to say anything — a short honest
+// page beats a long one full of anecdotes.
+
+/** Rated films the taste model needs before its guesses mean anything. */
+const MIN_FILMS_FOR_MODEL = 20;
+/** Actors counted as leads when guessing a rating: the top of the billing. */
+const LEAD_BILLING = 5;
+/** Watchlist films returned as picks. */
+const PICKS_DEPTH = 12;
+/** How far apart two averages must be before a line says they differ. */
+const MEANINGFUL_GAP = 0.15;
+
+/** Sample standard deviation, or null below two values. */
+function stdev(values) {
+  if (values.length < 2) return null;
+  const m = mean(values);
+  return Math.sqrt(values.reduce((sum, v) => sum + (v - m) ** 2, 0) / (values.length - 1));
+}
+
+/** A share as a whole-number percentage. */
+const percent = (part, whole) => (whole ? Math.round((part / whole) * 100) : null);
+
+/**
+ * A mean pulled toward `prior` by the same evidence weighting the lens sorts
+ * use (`SHRINK_K`), so three films at 5 do not outrank thirty at 4.5.
+ */
+const shrinkToward = (sum, n, prior) => (sum + SHRINK_K * prior) / (n + SHRINK_K);
+
+const starText = (value) => `${value.toFixed(1)}★`;
+const gapText = (value) => `${Math.abs(value).toFixed(1)}★`;
+
+/** One {key, label} per distinct key: a film lists a genre or person once. */
+function distinct(entries) {
+  const seen = new Set();
+  const out = [];
+  for (const entry of entries || []) {
+    const key = entryKey(entry);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push({ key, label: entryLabel(entry) || key });
+  }
+  return out;
+}
+
+/** Accumulate `value` (and the film's rating) under every key a film carries. */
+function tally(map, entries, value, rating) {
+  tallyDistinct(map, distinct(entries), value, rating);
+}
+
+/** `tally` for keys already made distinct. */
+function tallyDistinct(map, keys, value, rating) {
+  for (const { key, label } of keys) {
+    let s = map.get(key);
+    if (!s) { s = { key, label, n: 0, sum: 0, ratingSum: 0 }; map.set(key, s); }
+    s.n += 1;
+    s.sum += value;
+    s.ratingSum += rating;
+  }
+}
+
+/**
+ * The film features taste is measured over, shared by the model, the blind
+ * spots and the crowd comparison so all three describe a film the same way.
+ */
+const TASTE_FEATURES = [
+  { id: 'genre', filterKey: 'genre', weight: 1, keysOf: (f) => f.genres },
+  { id: 'director', filterKey: 'director', weight: 1, keysOf: (f) => f.directors },
+  // Leads only. A supporting player says less about a film than its stars, and
+  // counting the whole billed cast let ensemble films outvote everything else.
+  { id: 'actor', filterKey: 'actor', weight: 0.7, keysOf: (f) => f.cast.slice(0, LEAD_BILLING) },
+  {
+    id: 'language', filterKey: 'language', weight: 0.5,
+    keysOf: (f) => (f.language ? [{ key: f.language, label: languageName(f.language) }] : []),
+  },
+  { id: 'decade', filterKey: 'decade', weight: 0.5, keysOf: (f) => [decadeOf(f.year)] },
+];
+
+/**
+ * A rating guess for a film you have not rated, learned from the ones you have.
+ *
+ * Deliberately simple, so every guess can be explained in a line. The starting
+ * point is the crowd's score plus your usual offset from it (or your own
+ * average where there is no crowd score). Each genre, director, lead actor,
+ * language and decade then moves the guess by how far your ratings of its other
+ * films sat from their own starting points, damped toward zero by the evidence
+ * behind it.
+ *
+ * How hard those adjustments push is not guessed: it is chosen per history, by
+ * predicting every rated film with that film left out and keeping whichever
+ * strength lands closest. The same pass gives the error the page quotes, and
+ * the crowd-only error beside it, so the reader can see what the taste part
+ * adds rather than take it on trust.
+ */
+function buildTasteModel(rated, summary) {
+  const films = rated.filter((f) => f.resolved);
+  if (films.length < MIN_FILMS_FOR_MODEL || summary.meanRating === null) return null;
+
+  const offset = summary.tasteOffset ?? 0;
+  const userMean = summary.meanRating;
+  const baseOf = (f) => (f.crowdRating !== null && f.crowdRating !== undefined ? f.crowdRating + offset : userMean);
+  const clampRating = (v) => Math.min(5, Math.max(0.5, v));
+
+  // Each film's keys, worked out once: the fit below reads them for every
+  // film more than once, and on a long history that repetition was most of
+  // the cost of the page.
+  const keysOf = (film) => TASTE_FEATURES.map((feature) => distinct(feature.keysOf(film)));
+  const filmKeys = new Map(films.map((film) => [film, keysOf(film)]));
+
+  const stats = TASTE_FEATURES.map(() => new Map());
+  for (const film of films) {
+    const residual = film.rating - baseOf(film);
+    filmKeys.get(film).forEach((keys, i) => tallyDistinct(stats[i], keys, residual, film.rating));
+  }
+
+  /** Per feature, the evidence behind each key this film carries. */
+  const evidenceFor = (film, self = null) => (filmKeys.get(film) || keysOf(film)).map((keys, i) => {
+    const feature = TASTE_FEATURES[i];
+    const parts = [];
+    for (const { key } of keys) {
+      const s = stats[i].get(key);
+      if (!s) continue;
+      let { n, sum, ratingSum } = s;
+      // Leaving the film itself out, so a rated film is not used to predict
+      // its own score.
+      if (self) { n -= 1; sum -= self.residual; ratingSum -= self.rating; }
+      if (n < 1) continue;
+      parts.push({ feature, key, label: s.label, n, effect: sum / (n + SHRINK_K), meanRating: ratingSum / n });
+    }
+    return parts;
+  });
+
+  const adjustment = (evidence, strength) => strength * evidence.reduce(
+    (total, parts) => (parts.length ? total + parts[0].feature.weight * mean(parts.map((p) => p.effect)) : total),
+    0
+  );
+
+  const heldOut = films.map((film) => ({
+    film,
+    base: baseOf(film),
+    evidence: evidenceFor(film, { residual: film.rating - baseOf(film), rating: film.rating }),
+  }));
+  const errorAt = (strength) => mean(heldOut.map(({ film, base, evidence }) =>
+    Math.abs(film.rating - clampRating(base + adjustment(evidence, strength)))));
+
+  let strength = 0;
+  let error = errorAt(0);
+  const baselineError = error;
+  for (const candidate of [0.25, 0.5, 0.75, 1, 1.25, 1.5]) {
+    const e = errorAt(candidate);
+    if (e < error - 1e-9) { strength = candidate; error = e; }
+  }
+
+  /** The strongest pulls behind a guess, as short lines. */
+  const reasonsFrom = (evidence) => evidence.flat()
+    .filter((p) => p.n >= 2 && p.effect * p.feature.weight * strength >= 0.05)
+    .sort((a, b) => b.effect * b.feature.weight - a.effect * a.feature.weight)
+    .slice(0, 2)
+    .map((p) => `${p.label} · ${starText(p.meanRating)} over ${p.n}`);
+
+  return {
+    films: films.length,
+    strength,
+    error: round(error),
+    baselineError: round(baselineError),
+    predict(film) {
+      const evidence = evidenceFor(film);
+      return { value: clampRating(baseOf(film) + adjustment(evidence, strength)), reasons: reasonsFrom(evidence) };
+    },
+    /** Every rated film against the guess made without it. */
+    heldOut: () => heldOut.map(({ film, base, evidence }) => ({
+      film, expected: clampRating(base + adjustment(evidence, strength)),
+    })),
+  };
+}
+
+/** A film in a short list: enough to name it and draw its poster. */
+const filmRef = (f) => ({ name: f.name, year: f.year, rating: round(f.rating), posterUrl: f.posterUrl || null });
+
+/**
+ * Genres you watch, each against your own average — the question the taste
+ * map was trying to answer, as a list that names every genre.
+ */
+function buildGenreScorecard(rows, rated, userMean) {
+  if (userMean === null) return null;
+  const resolvedFilms = new Map();
+  for (const row of rows) if (row.resolved && !resolvedFilms.has(row.filmKey)) resolvedFilms.set(row.filmKey, row);
+  const filmCount = new Map();
+  for (const film of resolvedFilms.values()) {
+    for (const genre of distinct(film.genres)) filmCount.set(genre.key, (filmCount.get(genre.key) || 0) + 1);
+  }
+  const byGenre = new Map();
+  for (const film of rated) {
+    if (!film.resolved) continue;
+    for (const genre of distinct(film.genres)) {
+      if (!byGenre.has(genre.key)) byGenre.set(genre.key, []);
+      byGenre.get(genre.key).push(film);
+    }
+  }
+  const overallSpread = stdev(rated.map((r) => r.rating));
+
+  const genres = [...filmCount.entries()]
+    .filter(([, films]) => films >= MIN_FILMS_FOR_AFFINITY)
+    .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    .slice(0, 10)
+    .map(([name, films]) => {
+      const scored = byGenre.get(name) || [];
+      const ratings = scored.map((f) => f.rating);
+      const paired = scored.filter((f) => f.crowdRating !== null);
+      const meanRating = mean(ratings);
+      const spread = ratings.length >= 4 ? stdev(ratings) : null;
+      let pattern = null;
+      if (spread !== null && overallSpread !== null && ratings.length >= 6) {
+        if (spread >= overallSpread + 0.2) pattern = 'split';
+        else if (spread <= overallSpread - 0.25) pattern = 'steady';
+      }
+      return {
+        name,
+        films,
+        rated: ratings.length,
+        meanRating: round(meanRating),
+        delta: meanRating === null ? null : round(meanRating - userMean),
+        // What the ordering of the taste line uses: the same damping as the
+        // lens sorts, so a genre seen three times cannot headline.
+        weightedDelta: ratings.length
+          ? round(shrinkToward(ratings.reduce((s, v) => s + v, 0), ratings.length, userMean) - userMean)
+          : null,
+        crowdDelta: paired.length >= MIN_FILMS_FOR_AFFINITY
+          ? round(mean(paired.map((f) => f.rating - f.crowdRating)))
+          : null,
+        spread: round(spread),
+        highShare: ratings.length ? percent(ratings.filter((v) => v >= 4).length, ratings.length) : null,
+        pattern,
+      };
+    });
+  return genres.length ? { overallSpread: round(overallSpread), genres } : null;
+}
+
+/**
+ * Where you and the crowd part company, across genres, directors, decades and
+ * languages at once. Each figure is your average minus the crowd's over the
+ * same films, damped toward your usual offset by the evidence behind it.
+ */
+function buildCrowdSplits(rated, offset) {
+  const paired = rated.filter((f) => f.crowdRating !== null);
+  if (paired.length < 10) return null;
+  const kinds = [
+    { kind: 'genre', filterKey: 'genre', min: 5, keysOf: (f) => f.genres },
+    { kind: 'director', filterKey: 'director', min: 3, keysOf: (f) => f.directors },
+    { kind: 'decade', filterKey: 'decade', min: 5, keysOf: (f) => [decadeOf(f.year)] },
+    {
+      kind: 'language', filterKey: 'language', min: 5,
+      keysOf: (f) => (f.language ? [{ key: f.language, label: languageName(f.language) }] : []),
+    },
+  ];
+  const prior = offset ?? 0;
+  const entries = [];
+  for (const spec of kinds) {
+    const stats = new Map();
+    for (const film of paired) tally(stats, spec.keysOf(film), film.rating - film.crowdRating, film.rating);
+    for (const s of stats.values()) {
+      if (s.n < spec.min) continue;
+      const weighted = shrinkToward(s.sum, s.n, prior);
+      entries.push({
+        kind: spec.kind,
+        filterKey: spec.filterKey,
+        value: s.key,
+        label: s.label,
+        films: s.n,
+        meanRating: round(s.ratingSum / s.n),
+        crowdMean: round((s.ratingSum - s.sum) / s.n),
+        delta: round(s.sum / s.n),
+        weighted,
+      });
+    }
+  }
+  const strip = ({ weighted, ...rest }) => rest;
+  const above = entries.filter((e) => e.weighted >= 0.25).sort((a, b) => b.weighted - a.weighted).slice(0, 5);
+  const below = entries.filter((e) => e.weighted <= -0.25).sort((a, b) => a.weighted - b.weighted).slice(0, 5);
+  if (!above.length && !below.length) return null;
+  return { offset: round(offset), comparedOn: paired.length, above: above.map(strip), below: below.map(strip) };
+}
+
+/**
+ * Directors and actors who rarely miss: names with three or more rated films,
+ * at least three in four of them at or above the line. Actors are counted on
+ * the same billed cast as the Cast lens, so the two agree on film counts. The line moves up for a generous
+ * rater, for whom a 4 is an ordinary score rather than a good one.
+ */
+function buildSureThings(rated, userMean) {
+  if (userMean === null) return null;
+  const hitLine = userMean >= 3.75 ? 4.5 : 4;
+  const roles = [
+    { role: 'director', filterKey: 'director', keysOf: (f) => f.directors },
+    { role: 'actor', filterKey: 'actor', keysOf: (f) => f.cast },
+  ];
+  const people = [];
+  for (const spec of roles) {
+    const stats = new Map();
+    for (const film of rated) {
+      if (!film.resolved) continue;
+      tally(stats, spec.keysOf(film), film.rating >= hitLine ? 1 : 0, film.rating);
+    }
+    for (const s of stats.values()) {
+      if (s.n < MIN_FILMS_FOR_AFFINITY || s.sum / s.n < 0.75) continue;
+      people.push({
+        role: spec.role,
+        filterKey: spec.filterKey,
+        value: s.key,
+        label: s.label,
+        films: s.n,
+        hits: s.sum,
+        meanRating: round(s.ratingSum / s.n),
+        // Laplace-smoothed hit rate, so five out of five outranks three of three.
+        score: (s.sum + 1) / (s.n + 2),
+      });
+    }
+  }
+  people.sort((a, b) => b.score - a.score || b.films - a.films || b.meanRating - a.meanRating
+    || a.label.localeCompare(b.label));
+  if (!people.length) return null;
+  return { hitLine, people: people.slice(0, 8).map(({ score, ...rest }) => rest) };
+}
+
+/** How you use the scale, plus your average by decade and by running time. */
+function buildRatingStyle(rated, offset) {
+  if (rated.length < 10) return null;
+  const ratings = rated.map((r) => r.rating);
+  const paired = rated.filter((r) => r.crowdRating !== null);
+
+  const byDecade = [...groupBy(rated, (r) => [decadeOf(r.year)]).values()]
+    .filter((g) => g.rows.length >= MIN_FILMS_FOR_AFFINITY)
+    .map((g) => ({ decade: g.key, films: g.rows.length, meanRating: round(mean(g.rows.map((r) => r.rating))) }))
+    .sort((a, b) => a.decade.localeCompare(b.decade));
+
+  const RUNTIME_BUCKETS = [
+    { label: 'Under 90 min', min: 0, max: 90 },
+    { label: '90–120 min', min: 90, max: 120 },
+    { label: '2–2½ hours', min: 120, max: 150 },
+    { label: 'Over 2½ hours', min: 150, max: Infinity },
+  ];
+  const byRuntime = RUNTIME_BUCKETS
+    .map((bucket) => {
+      const inside = rated.filter((r) => r.runtime && r.runtime >= bucket.min && r.runtime < bucket.max);
+      return { label: bucket.label, films: inside.length, meanRating: round(mean(inside.map((r) => r.rating))) };
+    })
+    .filter((b) => b.films > 0);
+
+  let leaning = null;
+  if (offset !== null && offset !== undefined && paired.length >= 10) {
+    if (offset >= 0.25) leaning = 'generous';
+    else if (offset <= -0.25) leaning = 'tough';
+    else leaning = 'level';
+  }
+
+  return {
+    rated: rated.length,
+    highShare: percent(ratings.filter((v) => v >= 4).length, ratings.length),
+    lowShare: percent(ratings.filter((v) => v <= 2).length, ratings.length),
+    spread: round(stdev(ratings)),
+    // Like for like: the same films, your score against the crowd's.
+    comparedOn: paired.length,
+    aboveCrowd: paired.length ? percent(paired.filter((r) => r.rating - r.crowdRating >= 0.5).length, paired.length) : null,
+    belowCrowd: paired.length ? percent(paired.filter((r) => r.rating - r.crowdRating <= -0.5).length, paired.length) : null,
+    leaning,
+    byDecade,
+    byRuntime,
+  };
+}
+
+/** Genre pairs, which explain more than either genre alone. */
+function buildGenrePairs(rated, userMean) {
+  if (userMean === null) return null;
+  const stats = new Map();
+  for (const film of rated) {
+    if (!film.resolved) continue;
+    const genres = distinct(film.genres).map((g) => g.key).sort();
+    for (let i = 0; i < genres.length; i += 1) {
+      for (let j = i + 1; j < genres.length; j += 1) {
+        const key = `${genres[i]} + ${genres[j]}`;
+        let s = stats.get(key);
+        if (!s) { s = { key, genres: [genres[i], genres[j]], n: 0, sum: 0 }; stats.set(key, s); }
+        s.n += 1;
+        s.sum += film.rating;
+      }
+    }
+  }
+  const entries = [...stats.values()]
+    .filter((s) => s.n >= 4)
+    .map((s) => ({
+      label: s.key,
+      genres: s.genres,
+      films: s.n,
+      meanRating: round(s.sum / s.n),
+      delta: round(shrinkToward(s.sum, s.n, userMean) - userMean),
+    }));
+  const best = entries.filter((e) => e.delta >= 0.1).sort((a, b) => b.delta - a.delta).slice(0, 4);
+  const worst = entries.filter((e) => e.delta <= -0.1).sort((a, b) => a.delta - b.delta).slice(0, 3);
+  return best.length || worst.length ? { best, worst } : null;
+}
+
+/**
+ * The people behind your favourites that the director lists do not show: the
+ * writer, composer, cinematographer or actor who turns up again and again in
+ * the films you rated highest. A writer-director is skipped where every one of
+ * those films is also theirs as director — that thread is not hidden.
+ */
+function buildHiddenThreads(rows, rated) {
+  let line = 4.5;
+  let favourites = rated.filter((f) => f.resolved && f.rating >= line);
+  if (favourites.length < 8) {
+    line = 4;
+    favourites = rated.filter((f) => f.resolved && f.rating >= line);
+  }
+  if (favourites.length < 5) return null;
+  const floor = favourites.length >= 40 ? 3 : 2;
+
+  const allFilms = new Map();
+  for (const row of rows) if (row.resolved && !allFilms.has(row.filmKey)) allFilms.set(row.filmKey, row);
+
+  const roles = [
+    { role: 'writer', filterKey: 'writer', keysOf: (f) => f.writers },
+    { role: 'composer', filterKey: 'composer', keysOf: (f) => f.composers },
+    { role: 'cinematographer', filterKey: 'cinematographer', keysOf: (f) => f.cinematographers },
+    { role: 'actor', filterKey: 'actor', keysOf: (f) => f.cast },
+  ];
+  const people = [];
+  for (const spec of roles) {
+    const totals = new Map();
+    for (const film of allFilms.values()) {
+      for (const { key } of distinct(spec.keysOf(film))) totals.set(key, (totals.get(key) || 0) + 1);
+    }
+    const favs = new Map();
+    for (const film of favourites) {
+      for (const person of distinct(spec.keysOf(film))) {
+        if (!favs.has(person.key)) favs.set(person.key, { ...person, films: [] });
+        favs.get(person.key).films.push(film);
+      }
+    }
+    for (const person of favs.values()) {
+      if (person.films.length < floor) continue;
+      if (person.films.every((f) => distinct(f.directors).some((d) => d.key === person.key))) continue;
+      const total = totals.get(person.key) || person.films.length;
+      people.push({
+        role: spec.role,
+        filterKey: spec.filterKey,
+        value: person.key,
+        label: person.label,
+        favourites: person.films.length,
+        films: total,
+        titles: person.films
+          .sort((a, b) => b.rating - a.rating || String(a.name).localeCompare(String(b.name)))
+          .slice(0, 3)
+          .map((f) => f.name),
+      });
+    }
+  }
+  people.sort((a, b) => b.favourites - a.favourites || b.favourites / b.films - a.favourites / a.films
+    || a.label.localeCompare(b.label));
+  return people.length ? { line, favourites: favourites.length, people: people.slice(0, 6) } : null;
+}
+
+/** Your top film in each of the genres you watch most, a different film each where possible. */
+function buildGenreBests(rated) {
+  const byGenre = new Map();
+  for (const film of rated) {
+    if (!film.resolved) continue;
+    for (const genre of distinct(film.genres)) {
+      if (!byGenre.has(genre.key)) byGenre.set(genre.key, []);
+      byGenre.get(genre.key).push(film);
+    }
+  }
+  const order = (a, b) => b.rating - a.rating || Number(b.isLiked) - Number(a.isLiked)
+    || (b.crowdRating ?? 0) - (a.crowdRating ?? 0) || String(a.name).localeCompare(String(b.name));
+  const used = new Set();
+  const bests = [];
+  const genres = [...byGenre.entries()]
+    .filter(([, films]) => films.length >= MIN_FILMS_FOR_AFFINITY)
+    .sort((a, b) => b[1].length - a[1].length || a[0].localeCompare(b[0]))
+    .slice(0, 10);
+  for (const [genre, films] of genres) {
+    const sorted = [...films].sort(order);
+    if (sorted[0].rating < 3.5) continue;
+    // The best film you have not already shown, as long as it is as good as
+    // the genre's best; otherwise the same film twice is the honest answer.
+    const pick = sorted.find((f) => !used.has(f.filmKey) && f.rating === sorted[0].rating) || sorted[0];
+    used.add(pick.filmKey);
+    bests.push({ genre, ...filmRef(pick) });
+  }
+  return bests.length ? bests : null;
+}
+
+/**
+ * Hearts against stars: films you liked but scored low, and, for a reader who
+ * normally hearts their favourites, top scores that went without one.
+ */
+function buildLikesVsStars(rows, rated) {
+  const liked = new Set(rows.filter((r) => r.isLiked).map((r) => r.filmKey));
+  if (liked.size < 5) return null;
+  const guilty = rated
+    .filter((f) => liked.has(f.filmKey) && f.rating <= 2.5)
+    .sort((a, b) => a.rating - b.rating || String(a.name).localeCompare(String(b.name)))
+    .slice(0, 6)
+    .map(filmRef);
+  const top = rated.filter((f) => f.rating >= 4.5);
+  const likedTop = top.filter((f) => liked.has(f.filmKey));
+  const unloved = liked.size >= 10 && top.length && likedTop.length / top.length >= 0.5
+    ? top.filter((f) => !liked.has(f.filmKey))
+        .sort((a, b) => b.rating - a.rating || String(a.name).localeCompare(String(b.name)))
+        .slice(0, 6)
+        .map(filmRef)
+    : [];
+  return guilty.length || unloved.length ? { guilty, unloved } : null;
+}
+
+/** The films you rated furthest from what the rest of your history predicts. */
+function buildSurprises(model) {
+  if (!model) return null;
+  const scored = model.heldOut().map(({ film, expected }) => ({
+    ...filmRef(film), expected: round(expected, 1), gap: film.rating - expected,
+  }));
+  const strip = ({ gap, ...rest }) => rest;
+  const above = scored.filter((f) => f.gap >= 1).sort((a, b) => b.gap - a.gap).slice(0, 5).map(strip);
+  const below = scored.filter((f) => f.gap <= -1).sort((a, b) => a.gap - b.gap).slice(0, 5).map(strip);
+  return above.length || below.length ? { above, below } : null;
+}
+
+/** First films in a franchise against what followed, over the franchises you rated two of. */
+function buildSequels(rated) {
+  const byCollection = new Map();
+  for (const film of rated) {
+    if (!film.resolved || !film.collection) continue;
+    if (!byCollection.has(film.collection)) byCollection.set(film.collection, []);
+    byCollection.get(film.collection).push(film);
+  }
+  const released = (f) => f.releaseDate || (f.year ? String(f.year) : '9999');
+  const collections = [...byCollection.entries()]
+    .filter(([, films]) => films.length >= 2)
+    .map(([name, films]) => {
+      const sorted = [...films].sort((a, b) => released(a).localeCompare(released(b)));
+      const [first, ...rest] = sorted;
+      return { name, original: filmRef(first), sequels: rest };
+    });
+  if (collections.length < 3) return null;
+  const originalMean = mean(collections.map((c) => c.original.rating));
+  const sequelMean = mean(collections.flatMap((c) => c.sequels.map((f) => f.rating)));
+  return {
+    collections: collections.length,
+    originalMean: round(originalMean),
+    sequelMean: round(sequelMean),
+    sequelsWon: collections.filter((c) => Math.max(...c.sequels.map((f) => f.rating)) > c.original.rating).length,
+    examples: collections
+      .map((c) => ({
+        name: c.name,
+        original: c.original.name,
+        originalRating: c.original.rating,
+        sequelRating: round(mean(c.sequels.map((f) => f.rating))),
+        sequels: c.sequels.length,
+      }))
+      .sort((a, b) => (a.sequelRating - a.originalRating) - (b.sequelRating - b.originalRating)
+        || a.name.localeCompare(b.name))
+      .slice(0, 4),
+  };
+}
+
+/** Compare two slices of the rated films and say which you rate higher. */
+function compareSlices(rated, test, minEach = 5) {
+  const a = rated.filter((f) => test(f) === 'a');
+  const b = rated.filter((f) => test(f) === 'b');
+  if (a.length < minEach || b.length < minEach) return null;
+  const meanA = mean(a.map((f) => f.rating));
+  const meanB = mean(b.map((f) => f.rating));
+  return { a: a.length, b: b.length, meanA, meanB, gap: meanA - meanB };
+}
+
+/**
+ * The one-line takeaways: each compares two halves of the history on a single
+ * property and says which you rate higher, or that you rate them alike.
+ */
+function buildFacts(rows, rated, styles) {
+  const facts = [];
+  const resolvedRated = rated.filter((f) => f.resolved);
+
+  const reach = compareSlices(resolvedRated, (f) => {
+    if (f.voteCount === null) return null;
+    if (f.voteCount < 2000) return 'a';
+    return f.voteCount >= 10000 ? 'b' : null;
+  });
+  if (reach) {
+    facts.push({
+      id: 'reach',
+      text: Math.abs(reach.gap) < MEANINGFUL_GAP
+        ? 'You rate lesser-known films and the ones everyone has seen about the same.'
+        : reach.gap > 0
+          ? `You rate lesser-known films ${gapText(reach.gap)} higher than the ones everyone has seen.`
+          : `You rate the films everyone has seen ${gapText(reach.gap)} higher than lesser-known ones.`,
+    });
+  }
+
+  const budget = compareSlices(resolvedRated, (f) => {
+    if (f.budget === null) return null;
+    if (f.budget < 1e7) return 'a';
+    return f.budget >= 1e8 ? 'b' : null;
+  });
+  if (budget) {
+    facts.push({
+      id: 'budget',
+      text: Math.abs(budget.gap) < MEANINGFUL_GAP
+        ? 'Small films and $100M blockbusters get about the same scores from you.'
+        : budget.gap > 0
+          ? `Films made for under $10M get ${gapText(budget.gap)} more from you than $100M blockbusters.`
+          : `$100M blockbusters get ${gapText(budget.gap)} more from you than films made for under $10M.`,
+    });
+  }
+
+  const films = new Map();
+  for (const row of rows) if (row.resolved && row.language && !films.has(row.filmKey)) films.set(row.filmKey, row);
+  if (films.size >= 10) {
+    const foreign = [...films.values()].filter((f) => f.language !== 'en').length;
+    const countries = new Set([...films.values()].flatMap((f) => f.countries)).size;
+    const share = percent(foreign, films.size);
+    const split = compareSlices(resolvedRated, (f) => {
+      if (!f.language) return null;
+      return f.language === 'en' ? 'b' : 'a';
+    });
+    let text = `${share}% of your films aren't in English, from ${countries} ${countries === 1 ? 'country' : 'countries'} in all.`;
+    if (split) {
+      text += Math.abs(split.gap) < MEANINGFUL_GAP
+        ? ' You rate them about the same as English-language ones.'
+        : ` You rate them ${gapText(split.gap)} ${split.gap > 0 ? 'higher' : 'lower'} than English-language ones.`;
+    }
+    facts.push({ id: 'international', text });
+  }
+
+  const decades = (styles?.byDecade || []).filter((d) => d.films >= 5 && d.meanRating !== null);
+  if (decades.length >= 2) {
+    const best = [...decades].sort((a, b) => b.meanRating - a.meanRating || b.films - a.films)[0];
+    facts.push({
+      id: 'decade',
+      text: `Your highest-rated decade is the ${best.decade}: ${starText(best.meanRating)} on average over ${best.films} films.`,
+    });
+  }
+
+  const runtimes = (styles?.byRuntime || []).filter((b) => b.films >= 5 && b.meanRating !== null);
+  if (runtimes.length >= 2) {
+    const sorted = [...runtimes].sort((a, b) => b.meanRating - a.meanRating);
+    const best = sorted[0];
+    const worst = sorted[sorted.length - 1];
+    facts.push({
+      id: 'runtime',
+      text: best.meanRating - worst.meanRating < MEANINGFUL_GAP
+        ? 'Running time makes little difference to how you rate a film.'
+        : `Your sweet spot is ${best.label.toLowerCase()}: ${starText(best.meanRating)} on average, against ${starText(worst.meanRating)} for ${worst.label.toLowerCase()}.`,
+    });
+  }
+
+  return facts.length ? facts : null;
+}
+
+/** Themes (TMDB keywords) you rate above your average, ignoring the near-universal ones. */
+function buildThemes(rated, userMean) {
+  if (userMean === null) return null;
+  const pool = rated.filter((f) => f.resolved);
+  if (pool.length < 20) return null;
+  const stats = new Map();
+  for (const film of pool) tally(stats, film.keywords, film.rating, film.rating);
+  const themes = [...stats.values()]
+    .filter((s) => s.n >= 5 && s.n <= pool.length * 0.25)
+    .map((s) => ({
+      label: s.label,
+      value: s.key,
+      filterKey: 'keyword',
+      films: s.n,
+      meanRating: round(s.sum / s.n),
+      delta: round(shrinkToward(s.sum, s.n, userMean) - userMean),
+    }))
+    .filter((t) => t.delta >= 0.2)
+    .sort((a, b) => b.delta - a.delta || b.films - a.films)
+    .slice(0, 5);
+  return themes.length ? themes : null;
+}
+
+/**
+ * Genres, languages, countries and decades you rate well above your average
+ * but have seen little of — each with what on your watchlist would fill it.
+ */
+function buildBlindSpots(rows, rated, userMean, picks) {
+  if (userMean === null) return null;
+  const total = countFilms(rows);
+  const rare = Math.max(5, Math.round(total * 0.05));
+  const kinds = [
+    { kind: 'genre', filterKey: 'genre', keysOf: (f) => f.genres, needsResolved: true },
+    {
+      kind: 'language', filterKey: 'language', needsResolved: true,
+      keysOf: (f) => (f.language ? [{ key: f.language, label: languageName(f.language) }] : []),
+    },
+    { kind: 'country', filterKey: 'country', keysOf: (f) => f.countries, needsResolved: true },
+    { kind: 'decade', filterKey: 'decade', keysOf: (f) => [decadeOf(f.year)] },
+  ];
+  const spots = [];
+  for (const spec of kinds) {
+    const seen = new Map();
+    for (const row of rows) {
+      if (spec.needsResolved && !row.resolved) continue;
+      for (const { key } of distinct(spec.keysOf(row))) {
+        if (!seen.has(key)) seen.set(key, new Set());
+        seen.get(key).add(row.filmKey);
+      }
+    }
+    const stats = new Map();
+    for (const film of rated) {
+      if (spec.needsResolved && !film.resolved) continue;
+      tally(stats, spec.keysOf(film), film.rating, film.rating);
+    }
+    for (const s of stats.values()) {
+      const films = seen.get(s.key)?.size || 0;
+      if (s.n < MIN_FILMS_FOR_AFFINITY || films > rare) continue;
+      const delta = shrinkToward(s.sum, s.n, userMean) - userMean;
+      if (delta < 0.2) continue;
+      const matches = (picks?.all || []).filter((c) => distinct(spec.keysOf(c)).some((k) => k.key === s.key));
+      spots.push({
+        kind: spec.kind,
+        filterKey: spec.filterKey,
+        value: s.key,
+        label: s.label,
+        films,
+        meanRating: round(s.sum / s.n),
+        delta: round(delta),
+        onWatchlist: matches.length,
+        suggestions: matches.slice(0, 2).map((c) => c.name),
+        filmKeys: seen.get(s.key),
+      });
+    }
+  }
+  spots.sort((a, b) => b.delta - a.delta || b.meanRating - a.meanRating);
+  // Four Korean thrillers are a genre, a language and a country at once.
+  // Listing all three would be one finding said three ways, so a spot that is
+  // mostly the same films as one already chosen is skipped.
+  const chosen = [];
+  for (const spot of spots) {
+    const overlaps = chosen.some((c) => {
+      let shared = 0;
+      for (const key of spot.filmKeys) if (c.filmKeys.has(key)) shared += 1;
+      return shared / Math.min(spot.filmKeys.size, c.filmKeys.size) >= 0.8;
+    });
+    if (!overlaps) chosen.push(spot);
+    if (chosen.length === 4) break;
+  }
+  return chosen.length ? chosen.map(({ filmKeys, ...rest }) => rest) : null;
+}
+
+/**
+ * Your watchlist, best guess first. Only films: the model learned from films,
+ * and a series is a different kind of commitment.
+ */
+function buildPicks(model, candidates, userMean) {
+  if (!model || !candidates.length) return null;
+  const all = candidates
+    .map((c) => {
+      const guess = model.predict(c);
+      return { ...c, predicted: guess.value, reasons: guess.reasons };
+    })
+    .sort((a, b) => b.predicted - a.predicted || (b.crowdRating ?? 0) - (a.crowdRating ?? 0)
+      || String(a.name).localeCompare(String(b.name)));
+  const strong = (c) => c.predicted >= userMean + 0.25;
+  const toPick = (c) => ({
+    itemId: c.itemId,
+    name: c.name,
+    year: c.year,
+    posterUrl: c.posterUrl,
+    genres: c.genres.map(entryLabel),
+    predicted: round(c.predicted, 1),
+    reasons: c.reasons,
+    streamingOn: c.streamingOn,
+  });
+  const onServices = all.filter((c) => c.streamingOn.length);
+  return {
+    all,
+    payload: {
+      saved: candidates.length,
+      checked: candidates.filter((c) => c.availabilityKnown).length,
+      model: { films: model.films, error: model.error, baselineError: model.baselineError },
+      films: all.slice(0, PICKS_DEPTH).map(toPick),
+      // Picked separately rather than filtered client-side, so a watchlist
+      // whose best fits are all elsewhere still offers a full row for tonight.
+      onYourServices: onServices.slice(0, PICKS_DEPTH).map(toPick),
+      strong: all.filter(strong).length,
+    },
+  };
+}
+
+/** Which of your services carries the most of your watchlist, and of its best fits. */
+function buildServiceTally(picks, userMean) {
+  const known = (picks?.all || []).filter((c) => c.availabilityKnown);
+  if (!known.length) return null;
+  const byService = new Map();
+  for (const film of known) {
+    for (const service of film.streamingOn) {
+      if (!byService.has(service)) byService.set(service, { name: service, watchlist: 0, strong: 0 });
+      const s = byService.get(service);
+      s.watchlist += 1;
+      if (film.predicted >= userMean + 0.25) s.strong += 1;
+    }
+  }
+  return {
+    checked: known.length,
+    nowhere: known.filter((f) => !f.streamingOn.length).length,
+    services: [...byService.values()].sort((a, b) => b.watchlist - a.watchlist || b.strong - a.strong
+      || a.name.localeCompare(b.name)),
+  };
+}
+
+/** Genre mix of what you save against what you watch. */
+function buildSavedVsWatched(rows, candidates) {
+  const saved = candidates.filter((c) => c.genres.length);
+  const watched = new Map();
+  for (const row of rows) if (row.resolved && row.genres.length && !watched.has(row.filmKey)) watched.set(row.filmKey, row);
+  if (saved.length < 10 || watched.size < 10) return null;
+  const shares = (films) => {
+    const counts = new Map();
+    for (const film of films) for (const g of distinct(film.genres)) counts.set(g.key, (counts.get(g.key) || 0) + 1);
+    return new Map([...counts.entries()].map(([k, v]) => [k, (v / films.length) * 100]));
+  };
+  const savedShare = shares(saved);
+  const watchedShare = shares([...watched.values()]);
+  const genres = new Set([...savedShare.keys(), ...watchedShare.keys()]);
+  const entries = [...genres]
+    .map((genre) => ({
+      genre,
+      savedShare: Math.round(savedShare.get(genre) || 0),
+      watchedShare: Math.round(watchedShare.get(genre) || 0),
+    }))
+    .filter((e) => e.savedShare >= 5 || e.watchedShare >= 5);
+  const more = entries.filter((e) => e.savedShare - e.watchedShare >= 5)
+    .sort((a, b) => (b.savedShare - b.watchedShare) - (a.savedShare - a.watchedShare)).slice(0, 3);
+  const less = entries.filter((e) => e.watchedShare - e.savedShare >= 5)
+    .sort((a, b) => (b.watchedShare - b.savedShare) - (a.watchedShare - a.savedShare)).slice(0, 3);
+  if (!more.length && !less.length) return null;
+  let line = null;
+  if (more.length && less.length) {
+    line = `You save more ${more[0].genre} than you watch, and watch more ${less[0].genre} than you save.`;
+  } else if (more.length) {
+    line = `Your watchlist leans ${more[0].genre} more than your history does.`;
+  } else {
+    line = `You watch more ${less[0].genre} than your watchlist would suggest.`;
+  }
+  return { saved: saved.length, watched: watched.size, more, less, line };
+}
+
+/** What you pass on in Discover, by genre. */
+function buildDiscoverPasses(swipes) {
+  if (swipes.length < 10) return null;
+  const byGenre = new Map();
+  for (const swipe of swipes) {
+    for (const genre of new Set(swipe.genres)) {
+      if (!byGenre.has(genre)) byGenre.set(genre, { genre, swipes: 0, passes: 0 });
+      const s = byGenre.get(genre);
+      s.swipes += 1;
+      if (swipe.direction === 'left') s.passes += 1;
+    }
+  }
+  const genres = [...byGenre.values()]
+    .filter((g) => g.swipes >= 5)
+    .map((g) => ({ genre: g.genre, swipes: g.swipes, passRate: percent(g.passes, g.swipes) }))
+    .sort((a, b) => b.passRate - a.passRate || b.swipes - a.swipes || a.genre.localeCompare(b.genre))
+    .slice(0, 8);
+  const passed = swipes.filter((s) => s.direction === 'left').length;
+  return {
+    swipes: swipes.length,
+    saved: swipes.length - passed,
+    passed,
+    passRate: percent(passed, swipes.length),
+    genres,
+  };
+}
+
+/**
+ * The page's opening sentence, built from the scorecard and the crowd splits:
+ * what you rate above your average, where you part from the crowd, and the
+ * genre you are hardest on. Nothing is said that a block below does not show.
+ */
+function buildTasteLine(scorecard, crowd) {
+  const genres = (scorecard?.genres || []).filter((g) => g.rated >= 5 && g.weightedDelta !== null);
+  const loves = genres.filter((g) => g.weightedDelta >= MEANINGFUL_GAP)
+    .sort((a, b) => b.weightedDelta - a.weightedDelta).slice(0, 2);
+  const tough = genres.filter((g) => g.weightedDelta <= -MEANINGFUL_GAP)
+    .sort((a, b) => a.weightedDelta - b.weightedDelta)[0];
+  // A genre already named as loved or as the toughest is not named again.
+  const named = new Set([...loves.map((g) => g.name), tough?.name].filter(Boolean));
+  const split = [...(crowd?.above || []), ...(crowd?.below || [])]
+    .filter((e) => !(e.kind === 'genre' && named.has(e.label)))
+    .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))[0];
+
+  const subject = (e) => {
+    switch (e.kind) {
+      case 'director': return `${e.label}'s films`;
+      case 'decade': return `films from the ${e.label}`;
+      default: return `${e.label} films`;
+    }
+  };
+  const sentences = [];
+  const parts = [];
+  if (loves.length) parts.push(`rate ${loves.map((g) => g.name).join(' and ')} above your average`);
+  if (split) {
+    parts.push(`score ${subject(split)} ${gapText(split.delta)} ${split.delta > 0 ? 'higher' : 'lower'} than the crowd does`);
+  }
+  if (parts.length) sentences.push(`You ${parts.join(', and ')}.`);
+  if (tough) sentences.push(`${tough.name} is your toughest genre, at ${starText(tough.meanRating)} on average.`);
+  return sentences.length ? sentences.join(' ') : null;
+}
+
+/**
+ * Everything the overview leads with. `context` carries the watchlist and
+ * Discover history read alongside the diary; both are optional and every
+ * block that needs them drops out when they are missing.
+ */
+function buildInsights(rows, summary, context = {}) {
+  const rated = ratedFilms(rows);
+  if (rated.length < 5) return null;
+  const userMean = summary.meanRating;
+  const offset = summary.tasteOffset;
+
+  const model = buildTasteModel(rated, summary);
+  const picks = buildPicks(model, context.watchlist || [], userMean);
+  const genres = buildGenreScorecard(rows, rated, userMean);
+  const crowd = buildCrowdSplits(rated, offset);
+  const ratingStyle = buildRatingStyle(rated, offset);
+
+  return {
+    tasteLine: buildTasteLine(genres, crowd),
+    genres,
+    crowd,
+    sureThings: buildSureThings(rated, userMean),
+    blindSpots: buildBlindSpots(rows, rated, userMean, picks),
+    picks: picks ? picks.payload : null,
+    ratingStyle,
+    genrePairs: buildGenrePairs(rated, userMean),
+    savedVsWatched: buildSavedVsWatched(rows, context.watchlist || []),
+    services: buildServiceTally(picks, userMean),
+    hiddenThreads: buildHiddenThreads(rows, rated),
+    genreBests: buildGenreBests(rated),
+    likesVsStars: buildLikesVsStars(rows, rated),
+    surprises: buildSurprises(model),
+    sequels: buildSequels(rated),
+    facts: buildFacts(rows, rated, ratingStyle),
+    discover: buildDiscoverPasses(context.swipes || []),
+    themes: buildThemes(rated, userMean),
+  };
+}
+
+/** A query that answers an empty list when its table does not exist yet. */
+async function allOrNone(db, sql, params) {
+  try { return await all(db, sql, params); } catch { return []; }
+}
+
+const parseList = (json) => {
+  try { const v = JSON.parse(json || '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
+};
+
+/**
+ * Unwatched films on your watchlist, described the way a diary row is so the
+ * taste model can score them. Read from caches only — the details a lookup has
+ * already stored, and where each title streams as of the last My List refresh —
+ * so the overview never waits on the network.
+ */
+async function readWatchlistCandidates(db, userId, diaryRows) {
+  const saved = new Map();
+  for (const row of await allOrNone(db,
+    `SELECT item_id, title, poster_url FROM watchlist_items
+      WHERE user_id = ? AND item_id LIKE 'movie-%'`, [userId])) {
+    saved.set(row.item_id, { itemId: row.item_id, name: row.title, year: null, posterUrl: row.poster_url });
+  }
+  for (const row of await allOrNone(db,
+    `SELECT name, year, item_id FROM letterboxd_entries
+      WHERE user_id = ? AND source = 'watchlist' AND item_id LIKE 'movie-%'`, [userId])) {
+    if (!saved.has(row.item_id)) saved.set(row.item_id, { itemId: row.item_id, name: row.name, year: row.year, posterUrl: null });
+  }
+  if (!saved.size) return [];
+
+  const seen = new Set(diaryRows.map((r) => r.itemId).filter(Boolean));
+  for (const row of await allOrNone(db, 'SELECT item_id FROM watched_items WHERE user_id = ?', [userId])) {
+    seen.add(row.item_id);
+  }
+  const ids = [...saved.keys()].filter((id) => !seen.has(id));
+  if (!ids.length) return [];
+
+  const details = new Map();
+  const streaming = new Map();
+  for (let i = 0; i < ids.length; i += 400) {
+    const chunk = ids.slice(i, i + 400);
+    const marks = chunk.map(() => '?').join(',');
+    const tmdbIds = chunk.map((id) => Number(id.slice(6)));
+    for (const row of await allOrNone(db,
+      `SELECT d.tmdb_id, d.payload_json, tr.rating_imdb_num AS crowd_rating
+         FROM title_details_cache d
+         LEFT JOIN title_ratings tr ON tr.imdb_id = d.imdb_id
+        WHERE d.media_type = 'movie' AND d.tmdb_id IN (${marks})`, tmdbIds)) {
+      try { details.set(`movie-${row.tmdb_id}`, { payload: JSON.parse(row.payload_json), crowd: row.crowd_rating }); }
+      catch { /* an unreadable payload is treated as absent */ }
+    }
+    for (const row of await allOrNone(db,
+      `SELECT item_id, title, poster_url, year, tmdb_rating, original_language, genres_json, available_on_json
+         FROM watchlist_streaming_cache WHERE user_id = ? AND item_id IN (${marks})`,
+      [String(userId), ...chunk])) {
+      streaming.set(row.item_id, row);
+    }
+  }
+
+  return ids.map((id) => {
+    const base = saved.get(id);
+    const found = details.get(id);
+    const d = found?.payload || null;
+    const s = streaming.get(id) || null;
+    const year = Number((d?.releaseDate || '').slice(0, 4)) || Number(s?.year) || base.year || null;
+    const streamCrowd = typeof s?.tmdb_rating === 'number' && s.tmdb_rating > 0 ? s.tmdb_rating / 2 : null;
+    return {
+      itemId: id,
+      name: d?.title || s?.title || base.name || 'Untitled',
+      year,
+      posterUrl: d?.posterUrl || s?.poster_url || base.posterUrl || null,
+      genres: d?.genres || parseList(s?.genres_json),
+      directors: toPeople(d?.directors),
+      cast: toPeople(billedCast(d?.cast)),
+      language: d?.originalLanguage || s?.original_language || null,
+      countries: d?.productionCountries || [],
+      crowdRating: pickCrowdRating(found?.crowd, d) ?? streamCrowd,
+      streamingOn: parseList(s?.available_on_json),
+      availabilityKnown: Boolean(s),
+    };
+  });
+}
+
+/** Discover swipes, with the genres stored alongside each. */
+async function readSwipes(db, userId) {
+  const rows = await allOrNone(db,
+    'SELECT direction, genres_json FROM discovery_swipes WHERE user_id = ?', [userId]);
+  return rows.map((row) => ({ direction: row.direction, genres: parseList(row.genres_json) }));
+}
+
 /**
  * The payload for one lens over one filtered slice of the history.
  *
@@ -1311,6 +2385,8 @@ async function computeAnalytics(db, userId, options = {}) {
     mosaic: null,
     watchlist: null,
     profile: null,
+    // The overview's answers — see `buildInsights`.
+    insights: null,
   };
 
   // The posters and the quadrant belong to the overview — the lens people land
@@ -1326,6 +2402,13 @@ async function computeAnalytics(db, userId, options = {}) {
   if (dimension === 'overview') {
     payload.profile = buildProfile(rows);
     payload.watchlist = buildWatchlist(watchlistRows, allRows);
+    // The watchlist is matched against the whole history, not the filtered
+    // slice: narrowing to Japanese films should not offer what you have
+    // already seen in English as something to watch.
+    payload.insights = buildInsights(rows, summary, {
+      watchlist: await readWatchlistCandidates(db, userId, allRows),
+      swipes: await readSwipes(db, userId),
+    });
   }
   if (dimension === 'overview' || dimension === 'genres') {
     payload.quadrant = buildQuadrant(rows);
@@ -1380,5 +2463,8 @@ module.exports = {
   buildEras,
   buildCollection,
   buildProfile,
+  buildInsights,
+  billedCast,
+  CAST_BILLING_DEPTH,
   MIN_FILMS_FOR_AFFINITY,
 };
