@@ -694,6 +694,9 @@ struct AnalyticsResponse: Decodable {
     let watchlist: AnalyticsWatchlist?
     /// Reach, budget, certificate, franchise share and engagement.
     let profile: AnalyticsProfile?
+    /// The overview's answers: taste summary, genre scorecard, watchlist picks
+    /// and the rest. Overview only; nil from a server that predates it.
+    let insights: AnalyticsInsights?
 }
 
 /// What the film database can say about a history that the export cannot.
@@ -770,6 +773,288 @@ struct WatchlistFilm: Decodable, Identifiable {
     var id: String { "\(name)|\(year ?? 0)" }
     let name: String
     let year: Int?
+}
+
+// MARK: Insights
+
+/// What the overview leads with. Every block is optional: the server leaves out
+/// any it cannot support from the history it has, rather than sending zeroes.
+struct AnalyticsInsights: Decodable {
+    let tasteLine: String?
+    let genres: InsightGenreScorecard?
+    let crowd: InsightCrowd?
+    let sureThings: InsightSureThings?
+    let blindSpots: [InsightBlindSpot]?
+    let picks: InsightPicks?
+    let ratingStyle: InsightRatingStyle?
+    let genrePairs: InsightGenrePairs?
+    let savedVsWatched: InsightSavedVsWatched?
+    let services: InsightServices?
+    let hiddenThreads: InsightHiddenThreads?
+    let genreBests: [InsightGenreBest]?
+    let likesVsStars: InsightLikesVsStars?
+    let surprises: InsightSurprises?
+    let sequels: InsightSequels?
+    let facts: [InsightFact]?
+    let discover: InsightDiscover?
+    let themes: [InsightTheme]?
+}
+
+struct InsightGenreScorecard: Decodable {
+    let overallSpread: Double?
+    let genres: [InsightGenre]
+}
+
+struct InsightGenre: Decodable, Identifiable {
+    var id: String { name }
+    let name: String
+    let films: Int
+    let rated: Int
+    let meanRating: Double?
+    /// This genre's average minus the reader's overall average.
+    let delta: Double?
+    let crowdDelta: Double?
+    let spread: Double?
+    let highShare: Int?
+    /// "split" when ratings in it are spread far wider than usual, "steady"
+    /// when far narrower, nil otherwise.
+    let pattern: String?
+}
+
+struct InsightCrowd: Decodable {
+    let offset: Double?
+    let comparedOn: Int
+    let above: [InsightCrowdEntry]
+    let below: [InsightCrowdEntry]
+}
+
+struct InsightCrowdEntry: Decodable, Identifiable {
+    var id: String { "\(kind)|\(value)" }
+    let kind: String
+    let filterKey: String
+    let value: String
+    let label: String
+    let films: Int
+    let meanRating: Double?
+    let crowdMean: Double?
+    let delta: Double
+}
+
+struct InsightSureThings: Decodable {
+    /// The score that counts as a hit: 4, or 4.5 for a generous rater.
+    let hitLine: Double
+    let people: [InsightPerson]
+}
+
+struct InsightPerson: Decodable, Identifiable {
+    var id: String { "\(role)|\(value)" }
+    let role: String
+    let filterKey: String
+    let value: String
+    let label: String
+    let films: Int
+    let hits: Int
+    let meanRating: Double?
+}
+
+struct InsightBlindSpot: Decodable, Identifiable {
+    var id: String { "\(kind)|\(value)" }
+    let kind: String
+    let filterKey: String
+    let value: String
+    let label: String
+    let films: Int
+    let meanRating: Double?
+    let delta: Double
+    let onWatchlist: Int
+    let suggestions: [String]
+}
+
+struct InsightPicks: Decodable {
+    let saved: Int
+    /// Watchlist titles with streaming information cached.
+    let checked: Int
+    let model: InsightModel
+    let films: [InsightPick]
+    let onYourServices: [InsightPick]
+    let strong: Int
+}
+
+/// How well the rating guesses did on the reader's own rated films, with the
+/// crowd-only guess beside it for comparison.
+struct InsightModel: Decodable {
+    let films: Int
+    let error: Double?
+    let baselineError: Double?
+}
+
+struct InsightPick: Decodable, Identifiable {
+    var id: String { itemId }
+    let itemId: String
+    let name: String
+    let year: Int?
+    let posterUrl: String?
+    let genres: [String]
+    let predicted: Double
+    let reasons: [String]
+    let streamingOn: [String]
+}
+
+struct InsightRatingStyle: Decodable {
+    let rated: Int
+    let highShare: Int?
+    let lowShare: Int?
+    let spread: Double?
+    let comparedOn: Int
+    let aboveCrowd: Int?
+    let belowCrowd: Int?
+    /// "generous", "tough" or "level" against the crowd.
+    let leaning: String?
+    let byDecade: [InsightDecade]
+    let byRuntime: [ProfileBucket]
+}
+
+struct InsightDecade: Decodable, Identifiable {
+    var id: String { decade }
+    let decade: String
+    let films: Int
+    let meanRating: Double?
+}
+
+struct InsightGenrePairs: Decodable {
+    let best: [InsightGenrePair]
+    let worst: [InsightGenrePair]
+}
+
+struct InsightGenrePair: Decodable, Identifiable {
+    var id: String { label }
+    let label: String
+    let genres: [String]
+    let films: Int
+    let meanRating: Double?
+    let delta: Double
+}
+
+struct InsightSavedVsWatched: Decodable {
+    let saved: Int
+    let watched: Int
+    let more: [InsightGenreShare]
+    let less: [InsightGenreShare]
+    let line: String?
+}
+
+struct InsightGenreShare: Decodable, Identifiable {
+    var id: String { genre }
+    let genre: String
+    let savedShare: Int
+    let watchedShare: Int
+}
+
+struct InsightServices: Decodable {
+    let checked: Int
+    let nowhere: Int
+    let services: [InsightService]
+}
+
+struct InsightService: Decodable, Identifiable {
+    var id: String { name }
+    let name: String
+    let watchlist: Int
+    let strong: Int
+}
+
+struct InsightHiddenThreads: Decodable {
+    /// The score a film needed to count as a favourite.
+    let line: Double
+    let favourites: Int
+    let people: [InsightThread]
+}
+
+struct InsightThread: Decodable, Identifiable {
+    var id: String { "\(role)|\(value)" }
+    let role: String
+    let filterKey: String
+    let value: String
+    let label: String
+    let favourites: Int
+    let films: Int
+    let titles: [String]
+}
+
+struct InsightFilm: Decodable, Identifiable {
+    var id: String { "\(name)|\(year ?? 0)" }
+    let name: String
+    let year: Int?
+    let rating: Double
+    let posterUrl: String?
+    /// What the rest of the history predicted, on surprises only.
+    let expected: Double?
+}
+
+struct InsightGenreBest: Decodable, Identifiable {
+    var id: String { genre }
+    let genre: String
+    let name: String
+    let year: Int?
+    let rating: Double
+    let posterUrl: String?
+}
+
+struct InsightLikesVsStars: Decodable {
+    let guilty: [InsightFilm]
+    let unloved: [InsightFilm]
+}
+
+struct InsightSurprises: Decodable {
+    let above: [InsightFilm]
+    let below: [InsightFilm]
+}
+
+struct InsightSequels: Decodable {
+    let collections: Int
+    let originalMean: Double?
+    let sequelMean: Double?
+    let sequelsWon: Int
+    let examples: [InsightSequel]
+}
+
+struct InsightSequel: Decodable, Identifiable {
+    var id: String { name }
+    let name: String
+    let original: String
+    let originalRating: Double
+    let sequelRating: Double?
+    let sequels: Int
+}
+
+struct InsightFact: Decodable, Identifiable {
+    let id: String
+    let text: String
+}
+
+struct InsightDiscover: Decodable {
+    let swipes: Int
+    let saved: Int
+    let passed: Int
+    let passRate: Int?
+    let genres: [InsightDiscoverGenre]
+}
+
+struct InsightDiscoverGenre: Decodable, Identifiable {
+    var id: String { genre }
+    let genre: String
+    let swipes: Int
+    let passRate: Int?
+}
+
+struct InsightTheme: Decodable, Identifiable {
+    var id: String { value }
+    let label: String
+    let value: String
+    let filterKey: String
+    let films: Int
+    let meanRating: Double?
+    let delta: Double
 }
 
 struct ResolveResponse: Decodable {
