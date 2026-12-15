@@ -21,6 +21,7 @@ struct HomeView: View {
     @State private var loadError: String?
     @State private var selected: CatalogItem?
     @State private var showDeck = false
+    @State private var showTonight = false
 
     /// Poster tiles without artwork take one of these, in turn, so a row with
     /// gaps still reads as a row rather than as missing pieces.
@@ -40,9 +41,13 @@ struct HomeView: View {
                     .padding(.horizontal, 22)
                     .padding(.top, 8)
 
-                heroSection
+                tonightCard
                     .padding(.horizontal, 18)
                     .padding(.top, 18)
+
+                heroSection
+                    .padding(.horizontal, 18)
+                    .padding(.top, 14)
 
                 if !rowCards.isEmpty {
                     sectionHeader(
@@ -94,6 +99,9 @@ struct HomeView: View {
         .sheet(item: $selected) { item in
             DetailSheet(movie: item).environment(app)
         }
+        .sheet(isPresented: $showTonight) {
+            TonightView().environment(app)
+        }
         .sheet(isPresented: $showDeck) {
             NavigationStack {
                 ZStack {
@@ -140,6 +148,41 @@ struct HomeView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Profile")
         }
+    }
+
+    // MARK: Tonight
+
+    /// The way into Tonight: mood, length and company in, a short list out.
+    private var tonightCard: some View {
+        Button { showTonight = true } label: {
+            HStack(spacing: 14) {
+                Image(systemName: "moon.stars.fill")
+                    .font(.title2)
+                    .foregroundColor(.mkText)
+                    .frame(width: 46, height: 46)
+                    .background(Color.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("What are we watching tonight?")
+                        .font(.headline)
+                        .foregroundColor(.mkText)
+                        .multilineTextAlignment(.leading)
+                    Text("Pick a mood, a length and who's watching")
+                        .font(.caption)
+                        .foregroundColor(.mkText.opacity(0.8))
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.right")
+                    .font(.footnote.weight(.bold))
+                    .foregroundColor(.mkText.opacity(0.8))
+            }
+            .padding(16)
+            .background(
+                LinearGradient(colors: [.mkAccent, .mkViolet], startPoint: .topLeading, endPoint: .bottomTrailing),
+                in: RoundedRectangle(cornerRadius: 18, style: .continuous)
+            )
+        }
+        .buttonStyle(ScaleButtonStyle())
+        .accessibilityHint("Opens Tonight")
     }
 
     // MARK: Hero

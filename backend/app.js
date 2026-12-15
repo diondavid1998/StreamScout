@@ -26,6 +26,7 @@ const {
 } = require('./catalogCache');
 const { getTitleDetails, ensureAnalyticsDetails, PAYLOAD_SENTINEL_KEY } = require('./titleCache');
 const ai = require('./ai');
+const { tonightPicks, askTonight } = require('./tonight');
 const { ensureWatchmodeTables, getWatchmodeDetails } = require('./watchmode');
 const {
   ensureDiscoveryTables, buildDiscoveryQueue, recordSwipe, forgetSwipe,
@@ -1640,6 +1641,64 @@ function createApp(db, { disableRateLimit = false, rateLimitMax = null } = {}) {
     } catch (e) {
       console.error('[ai] consent revoke failed:', e.message);
       res.status(500).json({ error: 'Could not save that choice' });
+    }
+  });
+
+  // ── Tonight ───────────────────────────────────────────────────────────────
+  // "What should we watch?" from the reader's own services. The slate works
+  // without a model; Ask turns a sentence into the same slate and lets the
+  // model choose among what it found (see tonight.js).
+
+  async function tonightScope(userId) {
+    const row = await getRow(db, 'SELECT platforms, languages FROM users WHERE id = ?', [userId]);
+    if (!row) return null;
+    let platforms = [];
+    let languages = [];
+    try { platforms = normalizePlatformKeys(JSON.parse(row.platforms || '[]')); } catch { platforms = []; }
+    try { languages = JSON.parse(row.languages || '[]'); } catch { languages = []; }
+    return { platforms, scopeKey: buildScopeKey(platforms, DEFAULT_REGION, languages) };
+  }
+
+  const excludeList = (value) => (Array.isArray(value)
+    ? value.filter((id) => typeof id === 'string').slice(0, 200)
+    : []);
+
+  app.post('/tonight', catalogLimiter, authenticateToken, async (req, res) => {
+    try {
+      const scope = await tonightScope(req.user.id);
+      if (!scope) return res.status(401).json({ error: 'Account no longer exists. Sign in again.' });
+      const body = req.body || {};
+      res.json(await tonightPicks(db, req.user.id, {
+        ...scope,
+        slate: body.slate || {},
+        hideWatched: body.hideWatched !== false,
+        exclude: excludeList(body.exclude),
+        surprise: body.surprise === true,
+      }));
+    } catch (e) {
+      console.error('[tonight] failed:', e.message);
+      res.status(500).json({ error: 'Could not find picks for tonight' });
+    }
+  });
+
+  app.post('/tonight/ask', authenticateToken, aiLimiter, async (req, res) => {
+    try {
+      const scope = await tonightScope(req.user.id);
+      if (!scope) return res.status(401).json({ error: 'Account no longer exists. Sign in again.' });
+      const body = req.body || {};
+      res.json(await askTonight(db, req.user.id, {
+        ...scope,
+        text: body.text,
+        hideWatched: body.hideWatched !== false,
+        exclude: excludeList(body.exclude),
+      }));
+    } catch (e) {
+      if (e instanceof ai.AiError) {
+        const status = e.code === 'invalid_input' ? 400 : ai.httpStatusFor(e);
+        return res.status(status).json({ error: e.message, code: e.code });
+      }
+      console.error('[tonight/ask] failed:', e.message);
+      res.status(500).json({ error: 'Could not answer that' });
     }
   });
 
