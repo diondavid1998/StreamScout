@@ -48,7 +48,7 @@ const {
   alreadyWatched,
   finaliseWatchlistImport,
 } = require('./lists');
-const { computeAnalytics, parseFilters, invalidateDiary } = require('./analytics');
+const { computeAnalytics, parseFilters, invalidateDiary, readDiary, personHistory, ratingsByMovie } = require('./analytics');
 const {
   searchTitleOnTmdb, searchCatalog, isTmdbUnavailable, TmdbUnavailableError,
   normalizePlatformKeys,
@@ -830,17 +830,37 @@ function createApp(db, { disableRateLimit = false, rateLimitMax = null } = {}) {
     try { platforms = normalizePlatformKeys(JSON.parse(row.platforms || '[]')); } catch { platforms = []; }
     try { languages = JSON.parse(row.languages || '[]'); } catch { languages = []; }
 
+    // Your own history with them: what you've seen of theirs and how you rated
+    // it, in the role they were opened in, and your rating on any streaming
+    // title you've already seen. Read from the diary the stats page uses, so
+    // the counts agree with the lens the name was tapped in. A failure here
+    // costs the extra, never the page.
+    let diary = null;
+    try { diary = await readDiary(db, req.user.id); } catch { diary = null; }
+    const refId = /^p:(\d+)$/.exec(person)?.[1] || (/^\d+$/.test(person) ? person : null);
+    const refName = person.startsWith('n:') ? person.slice(2) : null;
+    const seenWith = (personId, personName) => (diary
+      ? personHistory(diary, { personId: personId || refId, name: refName || personName, role })
+      : null);
+
     // Nothing selected is not an empty filmography, and saying "not on your
     // services" when there are no services is the wrong sentence.
     if (!platforms.length) {
-      return res.json({ items: [], personId: null, personName: null, noPlatforms: true });
+      return res.json({ items: [], personId: null, personName: null, noPlatforms: true, watched: seenWith(null, null) });
     }
 
     try {
       const result = await getPersonTitlesOnPlatforms(db, {
         person, role, platforms, languages, region,
       });
-      res.json(result);
+      const mine = diary ? ratingsByMovie(diary) : new Map();
+      const seenIds = new Set(diary
+        ? diary.filter((r) => /^movie-\d+$/.test(r.itemId || '')).map((r) => Number(r.itemId.slice(6)))
+        : []);
+      const items = (result.items || []).map((item) => (item.mediaType === 'movie' && seenIds.has(Number(item.tmdbId))
+        ? { ...item, seen: true, myRating: mine.has(Number(item.tmdbId)) ? mine.get(Number(item.tmdbId)) : null }
+        : item));
+      res.json({ ...result, items, watched: seenWith(result.personId, result.personName) });
     } catch (e) {
       if (e instanceof TmdbUnavailableError || isTmdbUnavailable()) {
         return res.status(503).json({ error: 'TMDB is not answering right now. Try again shortly.' });
