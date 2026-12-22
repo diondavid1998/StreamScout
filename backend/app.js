@@ -17,6 +17,8 @@ const {
   ensureScopeSynced,
   getPersonTitlesOnPlatforms,
   readCachedCatalog,
+  normalizeRatingFilter,
+  meetsRatingFilter,
   getWatchlistItemsWithAvailability,
   hydrateSavedTitleRatings,
   buildScopeKey,
@@ -1905,6 +1907,12 @@ function createApp(db, { disableRateLimit = false, rateLimitMax = null } = {}) {
     };
     const runtimeMin = parseMinutes(req.query.runtimeMin);
     const runtimeMax = parseMinutes(req.query.runtimeMax);
+    // A minimum score on one source: ?minRatingSource=imdb&minRating=7.
+    // Anything unusable is no filter rather than an error.
+    const ratingFilter = normalizeRatingFilter({
+      source: req.query.minRatingSource,
+      value: req.query.minRating,
+    });
     const hideWatched = req.query.hideWatched === 'true';
     const watchlistOnly = req.query.watchlistOnly === 'true';
     // Narrows the watchlist view to titles currently streaming on the user's
@@ -1994,6 +2002,9 @@ function createApp(db, { disableRateLimit = false, rateLimitMax = null } = {}) {
         if (yearMax) {
           items = items.filter((item) => item.year && parseInt(item.year, 10) <= yearMax);
         }
+        if (ratingFilter) {
+          items = items.filter((item) => meetsRatingFilter(item, ratingFilter));
+        }
         if (hideWatched && watchedIds.size) {
           items = items.filter((item) => !watchedIds.has(item.id));
         }
@@ -2055,6 +2066,7 @@ function createApp(db, { disableRateLimit = false, rateLimitMax = null } = {}) {
         yearMax,
         runtimeMin,
         runtimeMax,
+        minRating: ratingFilter,
         excludeWatchedForUserId: hideWatched ? req.user.id : null,
       });
       warmSavedRatings(db, req.user.id);

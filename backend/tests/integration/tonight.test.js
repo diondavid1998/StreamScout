@@ -135,7 +135,7 @@ describe('Tonight', () => {
   test('ignores values it does not recognise rather than failing', async () => {
     const res = await slate({ runtime: 'forever', crew: 'aliens', genres: ['Nope'], tone: 7 });
     expect(res.status).toBe(200);
-    expect(res.body.slate).toEqual({ genres: [], runtime: 'any', crew: 'any', tone: 'any', scale: 'any', mediaType: 'all' });
+    expect(res.body.slate).toEqual({ genres: [], runtime: 'any', crew: 'any', tone: 'any', scale: 'any', mediaType: 'all', minRating: null });
   });
 
   test('hidden gems are well rated and little seen', async () => {

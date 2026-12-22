@@ -29,6 +29,14 @@ struct TonightView: View {
     @State private var selected: CatalogItem?
     @FocusState private var askFocused: Bool
 
+    /// A short list for a sheet that already has a lot on it; Explore offers
+    /// the full set.
+    private static let ratingChoices: [RatingFilter] = [
+        RatingFilter(source: "imdb", value: 7), RatingFilter(source: "imdb", value: 8),
+        RatingFilter(source: "rt", value: 75), RatingFilter(source: "rt", value: 90),
+        RatingFilter(source: "metacritic", value: 70),
+    ]
+
     private static let genreChoices: [(key: String, label: String)] = [
         ("Action", "Action"), ("Adventure", "Adventure"), ("Animation", "Animation"),
         ("Comedy", "Comedy"), ("Crime", "Crime"), ("Documentary", "Documentary"),
@@ -94,6 +102,25 @@ struct TonightView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         chips([("light", "Light-hearted"), ("dark", "Dark")], value: $slate.tone, allowNone: true)
                         chips([("cosy", "Cosy & close"), ("epic", "Big & epic")], value: $slate.scale, allowNone: true)
+                    }
+                }
+                slateSection("Minimum rating") {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            Button { slate.minRating = nil } label: {
+                                DesignChip(label: "Any", selected: slate.minRating == nil)
+                            }
+                            .buttonStyle(.plain)
+                            ForEach(Self.ratingChoices, id: \.self) { option in
+                                Button {
+                                    slate.minRating = slate.minRating == option ? nil : option
+                                } label: {
+                                    DesignChip(label: option.label, selected: slate.minRating == option)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(slate.minRating == option ? .isSelected : [])
+                            }
+                        }
                     }
                 }
                 slateSection("Genre") {

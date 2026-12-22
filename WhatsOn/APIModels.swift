@@ -1450,6 +1450,37 @@ struct DiscoveryResponse: Decodable {
     }
 }
 
+// MARK: - Minimum rating
+
+/// A floor on one rating source. Each source keeps its own scale (IMDb and
+/// TMDb out of 10, Rotten Tomatoes and Metacritic out of 100), so the
+/// threshold always travels with the source it was set on.
+struct RatingFilter: Codable, Equatable, Hashable {
+    let source: String   // imdb | rt | metacritic | tmdb
+    let value: Double
+
+    var label: String {
+        let number = value.truncatingRemainder(dividingBy: 1) == 0 ? String(Int(value)) : String(format: "%.1f", value)
+        switch source {
+        case "imdb": return "IMDb \(number)+"
+        case "rt": return "RT \(number)%+"
+        case "metacritic": return "Metacritic \(number)+"
+        case "tmdb": return "TMDb \(number)+"
+        default: return "\(source) \(number)+"
+        }
+    }
+
+    var asBody: [String: Any] { ["source": source, "value": value] }
+
+    /// The choices the filter offers, grouped by source.
+    static let presets: [(source: String, title: String, options: [RatingFilter])] = [
+        ("imdb", "IMDb", [6.5, 7.0, 7.5, 8.0].map { RatingFilter(source: "imdb", value: $0) }),
+        ("rt", "Rotten Tomatoes", [60.0, 75.0, 90.0].map { RatingFilter(source: "rt", value: $0) }),
+        ("metacritic", "Metacritic", [60.0, 70.0, 80.0].map { RatingFilter(source: "metacritic", value: $0) }),
+        ("tmdb", "TMDb", [7.0, 7.5, 8.0].map { RatingFilter(source: "tmdb", value: $0) }),
+    ]
+}
+
 // MARK: - Tonight
 
 /// What the reader asked for on the Tonight screen, in the server's words.
@@ -1460,9 +1491,13 @@ struct TonightSlate: Codable, Equatable {
     var tone: String = "any"      // any | light | dark
     var scale: String = "any"     // any | cosy | epic
     var mediaType: String = "all" // all | movie | tv
+    var minRating: RatingFilter? = nil
 
     var asBody: [String: Any] {
-        ["genres": genres, "runtime": runtime, "crew": crew, "tone": tone, "scale": scale, "mediaType": mediaType]
+        var body: [String: Any] = ["genres": genres, "runtime": runtime, "crew": crew, "tone": tone,
+                                   "scale": scale, "mediaType": mediaType]
+        if let minRating { body["minRating"] = minRating.asBody }
+        return body
     }
 }
 

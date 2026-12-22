@@ -23,6 +23,12 @@ const ai = require('./ai');
 const { buildTasteProfile, scoreCandidate, blendWeight } = require('./discovery');
 const { readDiary } = require('./analytics');
 
+// The same minimum-rating rule the catalog uses, required lazily for the same
+// reason readCachedCatalog is: catalogCache is the schema bootstrap.
+function normalizeRatingFilter(input) {
+  return require('./catalogCache').normalizeRatingFilter(input);
+}
+
 // TV and film use different genre names for the same shelf ("Science Fiction"
 // on a film, "Sci-Fi & Fantasy" on a series), so every rule below lists both.
 const RUNTIME_BANDS = {
@@ -114,6 +120,8 @@ function normalizeSlate(input = {}) {
     tone: pickEnum(input.tone, ['any', ...Object.keys(TONE_RULES)], 'any'),
     scale: pickEnum(input.scale, ['any', ...Object.keys(SCALE_RULES)], 'any'),
     mediaType: pickEnum(input.mediaType, ['all', 'movie', 'tv'], 'all'),
+    // { source, value } or null. Set from the slate only; Ask leaves it alone.
+    minRating: normalizeRatingFilter(input.minRating),
   };
 }
 
@@ -234,6 +242,7 @@ async function rankCandidates(db, userId, { scopeKey, platforms, slate, hideWatc
     genreFilters: slate.genres,
     runtimeMin: band?.min ?? null,
     runtimeMax: band?.max ?? null,
+    minRating: slate.minRating,
     excludeWatchedForUserId: hideWatched ? userId : null,
   });
 
