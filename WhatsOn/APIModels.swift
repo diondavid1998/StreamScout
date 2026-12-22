@@ -106,6 +106,10 @@ struct CatalogItem: Identifiable {
     /// Running time in minutes, or nil while the server has not learned it
     /// yet. A series reports one episode's length.
     var runtime: Int?
+    /// On the person page: a film already in your diary, and your rating of it
+    /// (nil when you logged it without one).
+    var seen: Bool?
+    var myRating: Double?
 
     /// Media classification derived from the backend's mediaType string.
     var kind: MediaKind { mediaType == "tv" ? .series : .movie }
@@ -114,7 +118,7 @@ struct CatalogItem: Identifiable {
 extension CatalogItem: Decodable {
     enum CodingKeys: String, CodingKey {
         case id, title, mediaType, year, overview, posterUrl, genres, availableOn
-        case purchaseOn, roles, runtime
+        case purchaseOn, roles, runtime, seen, myRating
         case popularity, tmdbRating, tmdbVotes
         // Backend nests all third-party ratings inside a "ratings" object
         case ratings
@@ -148,6 +152,8 @@ extension CatalogItem: Decodable {
         purchaseOn  = try? c.decode([PurchaseOffer].self, forKey: .purchaseOn)
         roles       = try? c.decode([String].self,  forKey: .roles)
         runtime     = try? c.decode(Int.self,       forKey: .runtime)
+        seen        = try? c.decode(Bool.self,      forKey: .seen)
+        myRating    = try? c.decode(Double.self,    forKey: .myRating)
         popularity  = try? c.decode(Double.self,    forKey: .popularity)
         tmdbVotes   = try? c.decode(Int.self,       forKey: .tmdbVotes)
 
@@ -1197,6 +1203,26 @@ struct PersonMoviesResponse: Decodable {
     /// True when the reader has picked no services at all — a different fact
     /// from "nothing of theirs is on the ones you picked".
     let noPlatforms: Bool?
+    /// What you have seen of theirs, in the role the page was opened in, with
+    /// your rating of each. Nil on a server that predates it.
+    let watched: PersonHistory?
+}
+
+/// Your films with one person, from your diary: the person page's "You've seen".
+struct PersonHistory: Decodable {
+    struct Entry: Decodable, Identifiable {
+        let name: String
+        let year: Int?
+        let rating: Double?
+        let liked: Bool?
+        let posterUrl: String?
+        let tmdbId: Int?
+        var id: String { tmdbId.map { "movie-\($0)" } ?? "\(name)|\(year ?? 0)" }
+    }
+    let films: Int
+    let rated: Int
+    let meanRating: Double?
+    let entries: [Entry]
 }
 
 // MARK: - Password Reset

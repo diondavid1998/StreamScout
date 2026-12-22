@@ -95,6 +95,10 @@ function summarise(key, rows, label = key) {
   const perFilm = ratedFilms(rows);
   const rated = perFilm.map((r) => r.rating);
   const crowd = perFilm.filter((r) => r.crowdRating !== null).map((r) => r.crowdRating);
+  // You against the crowd, film by film, over the films that have both. The
+  // difference of the two means above can compare different films (a rated
+  // film with no crowd score counts in one and not the other).
+  const gaps = perFilm.filter((r) => r.crowdRating !== null).map((r) => r.rating - r.crowdRating);
   const films = new Set(rows.map((r) => r.filmKey));
   return {
     name: key,
@@ -105,6 +109,8 @@ function summarise(key, rows, label = key) {
     rated: rated.length,
     meanRating: round(mean(rated)),
     crowdMean: round(mean(crowd)),
+    crowdGap: round(mean(gaps)),
+    crowdPaired: gaps.length,
     // Both are endorsements the star rating does not carry, and both are worth
     // ranking on: a heart is unambiguous where a 4 is not, and returning to a
     // film is the strongest signal a diary holds.
@@ -153,9 +159,17 @@ const SORTS = {
   // Where the reader and the crowd disagree. `crowdMean` has been carried on
   // every entry since the TMDB vote average was cached and has never been
   // ranked on: this is "who do I rate higher than everyone else does".
+  //
+  // The gap itself is what gets weighted: film by film, pulled toward how far
+  // you usually sit from the crowd. Weighting your rating toward your average
+  // and then subtracting the crowd's score put someone with one film the crowd
+  // disliked near the top, however you rated it, ahead of a director you rate
+  // well above the crowd ten films running.
   vsCrowd:   {
     title: 'Above the crowd', needsRating: true, needsCrowd: true,
-    of: (e, prior) => (e.crowdMean === null ? null : shrunkMean(e, prior) - e.crowdMean),
+    of: (e, prior, offset = 0) => (e.crowdPaired
+      ? (e.crowdGap * e.crowdPaired + SHRINK_K * offset) / (e.crowdPaired + SHRINK_K)
+      : null),
   },
   liked:     { title: 'Most liked', of: (e) => e.liked },
   rewatched: { title: 'Most rewatched', of: (e) => e.rewatches },
@@ -164,11 +178,11 @@ const SORTS = {
 const DEFAULT_SORT = 'films';
 
 /** Ties break on film count, then name, so a list never reorders at random. */
-function compareBy(sort, prior) {
+function compareBy(sort, prior, offset = 0) {
   const spec = SORTS[sort] || SORTS[DEFAULT_SORT];
   return (a, b) => {
-    const av = spec.of(a, prior);
-    const bv = spec.of(b, prior);
+    const av = spec.of(a, prior, offset);
+    const bv = spec.of(b, prior, offset);
     if (av === null && bv === null) return 0;
     if (av === null) return 1;
     if (bv === null) return -1;
@@ -1023,6 +1037,9 @@ function buildBreakdown(dimension, rows, overallMean, sort = DEFAULT_SORT, minFi
   const sortSpec = SORTS[sortId];
 
   const pool = spec.needsResolved ? rows.filter((r) => r.resolved) : rows;
+  // How far you usually sit from the crowd, over the same rows: what a small
+  // sample's gap is pulled toward in the "Above the crowd" ordering.
+  const offset = mean(ratedFilms(rows).filter((r) => r.crowdRating !== null).map((r) => r.rating - r.crowdRating)) ?? 0;
   const ranked = rankBy(groupBy(pool, spec.keysOf)).map((entry) => ({
     ...entry,
     // The lens may relabel (a language code becomes "Japanese"); otherwise the
@@ -1033,9 +1050,7 @@ function buildBreakdown(dimension, rows, overallMean, sort = DEFAULT_SORT, minFi
       : null,
     // What the reader sees against the crowd, rounded for display. The ordering
     // uses the weighted figure; this is the plain difference.
-    crowdDelta: entry.meanRating !== null && entry.crowdMean !== null
-      ? round(entry.meanRating - entry.crowdMean)
-      : null,
+    crowdDelta: entry.crowdPaired ? entry.crowdGap : null,
   }));
 
   // A rating sort drops the unrated rather than ordering them as zero: an
@@ -1045,14 +1060,18 @@ function buildBreakdown(dimension, rows, overallMean, sort = DEFAULT_SORT, minFi
   const eligible = ranked.filter((e) => {
     if (e.films < minFilms) return false;
     if (sortSpec.needsRating && e.meanRating === null) return false;
-    if (sortSpec.needsCrowd && e.crowdMean === null) return false;
+    if (sortSpec.needsCrowd && !e.crowdPaired) return false;
     return true;
   });
-  const entries = [...eligible].sort(compareBy(sortId, overallMean));
+  const entries = [...eligible].sort(compareBy(sortId, overallMean, offset));
 
+  // Ordered on the weighted difference, like "Highest rated": on the plain one,
+  // three films at five stars outranked fifteen at 4.6. The shown figure is
+  // still the plain difference.
+  const weightedDelta = (e) => shrunkMean(e, overallMean) - overallMean;
   const byDelta = ranked
     .filter((e) => e.delta !== null && e.films >= MIN_FILMS_FOR_AFFINITY)
-    .sort((a, b) => b.delta - a.delta);
+    .sort((a, b) => weightedDelta(b) - weightedDelta(a) || b.films - a.films);
 
   return {
     id: dimension,
@@ -1541,6 +1560,11 @@ function buildCrowdSplits(rated, offset) {
 function buildSureThings(rated, userMean) {
   if (userMean === null) return null;
   const hitLine = userMean >= 3.75 ? 4.5 : 4;
+  // How often any film of yours clears the line: what a short record is pulled
+  // toward. Laplace's +1/+2 assumed half of everything does, which let three
+  // out of three outrank ten out of twelve for someone who rarely gives a 4.
+  const resolved = rated.filter((f) => f.resolved);
+  const baseRate = resolved.length ? resolved.filter((f) => f.rating >= hitLine).length / resolved.length : 0.5;
   const roles = [
     { role: 'director', filterKey: 'director', keysOf: (f) => f.directors },
     { role: 'actor', filterKey: 'actor', keysOf: (f) => f.cast },
@@ -1562,8 +1586,9 @@ function buildSureThings(rated, userMean) {
         films: s.n,
         hits: s.sum,
         meanRating: round(s.ratingSum / s.n),
-        // Laplace-smoothed hit rate, so five out of five outranks three of three.
-        score: (s.sum + 1) / (s.n + 2),
+        // Hit rate weighted by the evidence, toward your own: five out of five
+        // outranks three of three, and twelve hits in fourteen outrank both.
+        score: (s.sum + SHRINK_K * baseRate) / (s.n + SHRINK_K),
       });
     }
   }
@@ -2450,7 +2475,67 @@ async function computeAnalytics(db, userId, options = {}) {
   return payload;
 }
 
+/** Where each role lives on a diary row, for the person page. */
+const PERSON_ROLE_LISTS = {
+  director: (r) => r.directors,
+  actor: (r) => r.cast,
+  writer: (r) => r.writers,
+  cinematographer: (r) => r.cinematographers,
+  composer: (r) => r.composers,
+};
+
+/**
+ * The films in a history that one person made, with your rating of each: the
+ * person page's "You've seen" list. Opened from a lens, only that role counts
+ * (an actor-director's acting from the Cast lens, their directing from the
+ * Directors lens), on the same credits the lenses count. Opened from a film's
+ * cast, every role does.
+ *
+ * `personId` matches resolved credits; `name` matches only the ones the import
+ * could not tie to an id, since two people can share a name.
+ */
+function personHistory(rows, { personId = null, name = null, role = null } = {}) {
+  const lists = PERSON_ROLE_LISTS[role] ? [PERSON_ROLE_LISTS[role]] : Object.values(PERSON_ROLE_LISTS);
+  const idKey = personId ? `p:${personId}` : null;
+  const wantedName = name ? String(name).trim().toLowerCase() : null;
+  const isThem = (p) => (idKey && p.key === idKey)
+    || (wantedName && p.key.startsWith('n:') && p.label.toLowerCase() === wantedName);
+  const films = new Map();
+  for (const row of rows) {
+    if (!lists.some((of) => (of(row) || []).some(isThem))) continue;
+    const existing = films.get(row.filmKey);
+    // Your current rating of a film is its latest one, as on the rest of the page.
+    if (!existing
+      || (row.rating !== null && (existing.rating === null || (row.watchedOn || '') >= (existing.watchedOn || '')))) {
+      films.set(row.filmKey, row);
+    }
+  }
+  const entries = [...films.values()].map((r) => ({
+    name: r.name,
+    year: r.year || null,
+    rating: r.rating,
+    liked: r.isLiked,
+    posterUrl: r.posterUrl || null,
+    tmdbId: /^movie-\d+$/.test(r.itemId || '') ? Number(r.itemId.slice(6)) : null,
+  }));
+  entries.sort((a, b) => (b.rating ?? -1) - (a.rating ?? -1) || (b.year || 0) - (a.year || 0)
+    || String(a.name).localeCompare(String(b.name)));
+  const ratings = entries.filter((e) => e.rating !== null).map((e) => e.rating);
+  return { films: entries.length, rated: ratings.length, meanRating: round(mean(ratings)), entries };
+}
+
+/** Your current rating of every film in a history, by TMDB movie id. */
+function ratingsByMovie(rows) {
+  const out = new Map();
+  for (const row of ratedFilms(rows)) {
+    if (/^movie-\d+$/.test(row.itemId || '')) out.set(Number(row.itemId.slice(6)), row.rating);
+  }
+  return out;
+}
+
 module.exports = {
+  personHistory,
+  ratingsByMovie,
   parseFilters,
   toPeople,
   DIMENSIONS,
@@ -2464,6 +2549,8 @@ module.exports = {
   buildCollection,
   buildProfile,
   buildInsights,
+  buildBreakdown,
+  buildSureThings,
   billedCast,
   CAST_BILLING_DEPTH,
   MIN_FILMS_FOR_AFFINITY,

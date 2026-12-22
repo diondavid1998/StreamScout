@@ -760,8 +760,11 @@ struct PersonMoviesSheet: View {
     @State private var errorMsg: String?
     @State private var noPlatforms = false
     @State private var resolvedName: String?
+    @State private var watched: PersonHistory?
 
     private var title: String { resolvedName ?? person.name }
+
+    private var hasWatched: Bool { !(watched?.entries.isEmpty ?? true) }
 
     var body: some View {
         NavigationStack {
@@ -816,7 +819,7 @@ struct PersonMoviesSheet: View {
                 MKButton(label: "Retry", icon: "arrow.clockwise") { Task { await load() } }
                     .frame(maxWidth: 180)
             }
-        } else if noPlatforms {
+        } else if noPlatforms && !hasWatched {
             // No services picked is not an empty filmography, and "nothing of
             // theirs is on your services" would be the wrong sentence for it.
             emptyish(
@@ -824,7 +827,7 @@ struct PersonMoviesSheet: View {
                 headline: "No services picked",
                 detail: "Choose the services you subscribe to and this will show what \(title) has on them."
             ) { EmptyView() }
-        } else if items.isEmpty {
+        } else if items.isEmpty && !hasWatched {
             emptyish(
                 icon: "film.slash",
                 headline: "Nothing on your services",
@@ -835,17 +838,31 @@ struct PersonMoviesSheet: View {
         } else {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
-                    if !subtitle.isEmpty {
-                        Text(subtitle)
-                            .font(.caption).foregroundColor(.mkMuted)
+                    if let watched, hasWatched {
+                        PersonWatchedSection(history: watched, role: person.role)
+                        Text("On your services")
+                            .font(.headline).foregroundColor(.mkText)
+                            .padding(.horizontal, 16).padding(.top, 6)
+                    }
+                    if items.isEmpty {
+                        Text(noPlatforms
+                             ? "Pick the services you subscribe to and this will show what of theirs you can watch."
+                             : "Nothing of theirs is streaming on the services you picked right now.")
+                            .font(.subheadline).foregroundColor(.mkMuted)
                             .padding(.horizontal, 16)
-                    }
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 12)], spacing: 14) {
-                        ForEach(items) { item in
-                            PersonMovieCell(item: item)
+                    } else {
+                        if !subtitle.isEmpty {
+                            Text(subtitle)
+                                .font(.caption).foregroundColor(.mkMuted)
+                                .padding(.horizontal, 16)
                         }
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 12)], spacing: 14) {
+                            ForEach(items) { item in
+                                PersonMovieCell(item: item)
+                            }
+                        }
+                        .padding(.horizontal, 16)
                     }
-                    .padding(.horizontal, 16)
                     if let onFilterAnalytics {
                         filterButton(onFilterAnalytics).padding(.horizontal, 16)
                     }
@@ -900,6 +917,7 @@ struct PersonMoviesSheet: View {
             items = response.items
             resolvedName = response.personName
             noPlatforms = response.noPlatforms ?? false
+            watched = response.watched
         } catch APIError.unauthorized {
             app.logout()
         } catch {
@@ -975,10 +993,130 @@ private struct PersonMovieCell: View {
                     .lineLimit(1)
                     .frame(width: 110, alignment: .leading)
             }
+
+            if let yours {
+                Text(yours)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundColor(.mkText)
+                    .lineLimit(1)
+                    .frame(width: 110, alignment: .leading)
+            }
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(
-            [item.title, item.year.map(String.init), whereToWatch]
+            [item.title, item.year.map(String.init), whereToWatch, yoursSpoken]
+                .compactMap { $0 }.joined(separator: ", ")
+        )
+    }
+
+    /// "You ★ 4.5" on a film you have rated, "Seen" on one you logged without a rating.
+    private var yours: String? {
+        if let rating = item.myRating { return "You ★ \(starValue(rating))" }
+        return item.seen == true ? "Seen" : nil
+    }
+
+    private var yoursSpoken: String? {
+        if let rating = item.myRating { return "you rated it \(starValue(rating)) stars" }
+        return item.seen == true ? "you've seen it" : nil
+    }
+}
+
+/// 4 → "4", 4.5 → "4.5": the half-star scale ratings are given on.
+private func starValue(_ value: Double) -> String {
+    value.truncatingRemainder(dividingBy: 1) == 0 ? String(Int(value)) : String(format: "%.1f", value)
+}
+
+/// "You've seen" on the person page: every film of theirs in your diary, in the
+/// role the page was opened in, with your rating under each, best first. It is
+/// what the stats behind their name are made of, so the numbers can be checked.
+private struct PersonWatchedSection: View {
+    let history: PersonHistory
+    let role: String?
+
+    private var roleWords: String? {
+        switch role {
+        case "director": return "as director"
+        case "actor": return "in the cast"
+        case "writer": return "as writer"
+        case "composer": return "as composer"
+        case "cinematographer": return "as cinematographer"
+        default: return nil
+        }
+    }
+
+    private var detail: String {
+        var parts: [String] = []
+        if let roleWords { parts.append(roleWords) }
+        if let mean = history.meanRating, history.rated > 0 {
+            parts.append("your average \(String(format: "%.1f", mean))★ over \(history.rated) rated")
+        } else {
+            parts.append("none rated")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("You've seen \(history.films) \(history.films == 1 ? "film" : "films")")
+                .font(.headline).foregroundColor(.mkText)
+                .padding(.horizontal, 16)
+            Text(detail)
+                .font(.caption).foregroundColor(.mkMuted)
+                .padding(.horizontal, 16)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 12) {
+                    ForEach(history.entries) { entry in
+                        PersonWatchedCell(entry: entry)
+                    }
+                }
+                .padding(.horizontal, 16)
+            }
+        }
+    }
+}
+
+private struct PersonWatchedCell: View {
+    let entry: PersonHistory.Entry
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            CachedAsyncImage(url: URL(string: entry.posterUrl ?? "")) { phase in
+                switch phase {
+                case .success(let img): img.resizable().scaledToFill()
+                default:
+                    ZStack {
+                        Color.mkSurface
+                        Image(systemName: "film").foregroundColor(.mkMuted.opacity(0.4))
+                    }
+                }
+            }
+            .frame(width: 90, height: 130)
+            .clipShape(RoundedRectangle(cornerRadius: 9))
+
+            Text(entry.name)
+                .font(.caption2.weight(.semibold))
+                .foregroundColor(.mkText).lineLimit(2)
+                .frame(width: 90, alignment: .leading)
+
+            HStack(spacing: 4) {
+                if let rating = entry.rating {
+                    Text("★ \(starValue(rating))")
+                        .font(.caption2.weight(.semibold)).foregroundColor(.mkAccent)
+                } else {
+                    Text("No rating").font(.caption2).foregroundColor(.mkMuted)
+                }
+                if entry.liked == true {
+                    Image(systemName: "heart.fill").font(.caption2).foregroundColor(.mkAccent)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(width: 90, alignment: .leading)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(
+            [entry.name, entry.year.map(String.init),
+             entry.rating.map { "you rated it \(starValue($0)) stars" } ?? "not rated",
+             entry.liked == true ? "liked" : nil]
                 .compactMap { $0 }.joined(separator: ", ")
         )
     }
