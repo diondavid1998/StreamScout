@@ -107,3 +107,43 @@ describe('GET /titles/:mediaType/:id/details', () => {
     expect(body.directors).toEqual(['David Fincher']);
   });
 });
+
+describe('the title sheet gets every rating the server holds', () => {
+  let db, app, auth;
+
+  beforeEach(async () => {
+    resetTmdbBreaker(); clearApiCaches();
+    global.fetch = jest.fn(async (url) => {
+      const path = new URL(url).pathname;
+      const body = path === '/3/movie/550' ? FIGHT_CLUB : {};
+      return { ok: true, status: 200, text: async () => JSON.stringify(body) };
+    });
+    db = await createTestDb();
+    app = createApp(db);
+    const { body } = await request(app).post('/register')
+      .send({ username: 'ratings', password: 'password123' });
+    auth = { Authorization: `Bearer ${body.token}` };
+  });
+  afterEach(async () => { delete global.fetch; await closeDb(db); });
+
+  test('carries the cached IMDb, Rotten Tomatoes and Metacritic scores, and TMDB\'s own', async () => {
+    await new Promise((resolve, reject) => db.run(
+      `INSERT INTO title_ratings (imdb_id, rating_imdb, rating_imdb_num, rating_rt, rating_rt_num,
+         rating_meta, rating_meta_num, fetched_at)
+       VALUES ('tt0137523', '8.8/10', 8.8, '79%', 79, '67/100', 67, ?)`,
+      [new Date().toISOString()], (e) => (e ? reject(e) : resolve())));
+
+    const res = await request(app).get('/titles/movie/550/details').set(auth);
+
+    expect(res.status).toBe(200);
+    expect(res.body.ratings).toEqual({ tmdb: 8.4, imdb: '8.8/10', rottenTomatoes: '79%', metacritic: '67/100' });
+  });
+
+  test('still answers with TMDB\'s score when no other rating is cached, without asking OMDB', async () => {
+    const res = await request(app).get('/titles/movie/550/details').set(auth);
+
+    expect(res.body.ratings).toEqual({ tmdb: 8.4, imdb: null, rottenTomatoes: null, metacritic: null });
+    const calledOmdb = global.fetch.mock.calls.some(([url]) => String(url).includes('omdbapi'));
+    expect(calledOmdb).toBe(false);
+  });
+});

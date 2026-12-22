@@ -278,7 +278,10 @@ struct HomeView: View {
             posterUrl: card.posterUrl,
             genres: card.genres,
             availableOn: card.availableOn,
-            purchaseOn: card.purchaseOn
+            purchaseOn: card.purchaseOn,
+            imdbRating: card.ratings?.imdb,
+            rottenTomatoesRating: card.ratings?.rottenTomatoes,
+            metacriticRating: card.ratings?.metacritic
         )
     }
 

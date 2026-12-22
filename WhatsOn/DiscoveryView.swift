@@ -46,6 +46,8 @@ struct DiscoveryView: View {
     @State private var showGenres = false
     @State private var showLanguages = false
     @State private var showYears = false
+    /// The title sheet for the card on top, opened by tapping it.
+    @State private var openCard: CatalogItem?
 
     /// Past this, letting go commits the swipe.
     private let commitDistance: CGFloat = 110
@@ -69,6 +71,9 @@ struct DiscoveryView: View {
         .background(Color.mkBackground.ignoresSafeArea())
         .task { await load() }
         .sheet(isPresented: $showFilters) { filterSheet.themedSheet() }
+        .sheet(item: $openCard) { item in
+            DetailSheet(movie: item).environment(app)
+        }
         .sheet(isPresented: $showGenres) {
             GenrePickerSheet(selected: $genreFilters) { Task { await load(reset: true) } }
         }
@@ -138,6 +143,10 @@ struct DiscoveryView: View {
                 .offset(x: drag.width, y: drag.height * 0.35)
                 .rotationEffect(.degrees(Double(drag.width / 22)))
                 .allowsHitTesting(!flying)
+                // A tap opens everything about the title — synopsis, cast,
+                // every rating, where to watch — without spending the swipe.
+                .onTapGesture { openCard = catalogItem(card) }
+                .accessibilityAction(named: "Details") { openCard = catalogItem(card) }
                 .gesture(
                     DragGesture()
                         .onChanged { if !flying { drag = $0.translation } }
@@ -157,6 +166,23 @@ struct DiscoveryView: View {
         .aspectRatio(0.74, contentMode: .fit)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.horizontal, 18)
+    }
+
+    private func catalogItem(_ card: DiscoveryCard) -> CatalogItem {
+        CatalogItem(
+            id: card.itemId,
+            title: card.title,
+            mediaType: card.mediaType,
+            year: card.year,
+            overview: card.overview,
+            posterUrl: card.posterUrl,
+            genres: card.genres,
+            availableOn: card.availableOn,
+            purchaseOn: card.purchaseOn,
+            imdbRating: card.ratings?.imdb,
+            rottenTomatoesRating: card.ratings?.rottenTomatoes,
+            metacriticRating: card.ratings?.metacritic
+        )
     }
 
     // MARK: Actions

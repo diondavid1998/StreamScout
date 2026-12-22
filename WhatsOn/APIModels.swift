@@ -258,10 +258,12 @@ struct TitleDetails: Decodable {
     let directors: [String]?
     let cast: [CastMember]?
     let watchmode: WatchmodeExtras?
+    /// The scores the server holds for this title, whichever screen opened it.
+    let ratings: DetailRatings?
 
     enum CodingKeys: String, CodingKey {
         case tmdbId, title, overview, tagline, posterUrl, backdropUrl, releaseDate
-        case runtime, numberOfSeasons, genres, directors, cast, watchmode
+        case runtime, numberOfSeasons, genres, directors, cast, watchmode, ratings
     }
 
     /// Every field on its own, so one the server reshapes costs that field.
@@ -292,6 +294,25 @@ struct TitleDetails: Decodable {
         cast = (try? c.decodeIfPresent([FailableDecodable<CastMember>].self, forKey: .cast))?
             .compactMap(\.value)
         watchmode = try? c.decodeIfPresent(WatchmodeExtras.self, forKey: .watchmode)
+        ratings = try? c.decodeIfPresent(DetailRatings.self, forKey: .ratings)
+    }
+}
+
+/// Field by field, so a score in an unexpected shape costs only that score.
+struct DetailRatings: Decodable {
+    let tmdb: Double?
+    let imdb: String?
+    let rottenTomatoes: String?
+    let metacritic: String?
+
+    enum CodingKeys: String, CodingKey { case tmdb, imdb, rottenTomatoes, metacritic }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        tmdb = try? c.decodeIfPresent(Double.self, forKey: .tmdb)
+        imdb = try? c.decodeIfPresent(String.self, forKey: .imdb)
+        rottenTomatoes = try? c.decodeIfPresent(String.self, forKey: .rottenTomatoes)
+        metacritic = try? c.decodeIfPresent(String.self, forKey: .metacritic)
     }
 }
 

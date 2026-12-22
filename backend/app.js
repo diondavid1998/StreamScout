@@ -728,6 +728,31 @@ function createApp(db, { disableRateLimit = false, rateLimitMax = null } = {}) {
    * builds already on people's phones work without an update. Both shapes are
    * accepted, because payloads cached before the change are still served.
    */
+  async function readDetailRatings(details) {
+    const ratings = {
+      tmdb: typeof details?.voteAverage === 'number' && details.voteAverage > 0 ? details.voteAverage : null,
+      imdb: null,
+      rottenTomatoes: null,
+      metacritic: null,
+    };
+    const imdbId = details?.imdbId;
+    if (!imdbId) return ratings;
+    try {
+      const row = await getRow(
+        db,
+        'SELECT rating_imdb, rating_rt, rating_meta FROM title_ratings WHERE imdb_id = ?',
+        [imdbId]
+      );
+      const clean = (value) => (value && value !== 'N/A' ? value : null);
+      ratings.imdb = clean(row?.rating_imdb);
+      ratings.rottenTomatoes = clean(row?.rating_rt);
+      ratings.metacritic = clean(row?.rating_meta);
+    } catch (e) {
+      console.warn('[details] ratings lookup failed:', e.message);
+    }
+    return ratings;
+  }
+
   const toClientDetails = (details) => {
     if (!details || !Array.isArray(details.directors)) return details;
     const directors = details.directors
@@ -766,7 +791,12 @@ function createApp(db, { disableRateLimit = false, rateLimitMax = null } = {}) {
         console.warn('[watchmode] lookup failed:', e.message);
       }
 
-      const payload = toClientDetails(details);
+      // Every score the server already holds for this title, so the sheet can
+      // show them however it was opened. It used to show only the ratings the
+      // screen that opened it happened to carry — which for a recommendation
+      // card, a Tonight pick or a person page was none. Read from the shared
+      // ratings cache only: opening a title never spends an OMDB request.
+      const payload = { ...toClientDetails(details), ratings: await readDetailRatings(details) };
       res.json(watchmode ? { ...payload, watchmode } : payload);
     } catch (e) {
       res.status(500).json({ error: 'Failed to fetch title details', details: e.message });
