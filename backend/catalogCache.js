@@ -1254,6 +1254,41 @@ function buildSortExpression(sortBy) {
   }
 }
 
+/**
+ * A minimum score on one rating source, as the catalog and Tonight take it.
+ *
+ * Each source keeps its own scale — IMDb and TMDb out of 10, Rotten Tomatoes
+ * and Metacritic out of 100 — so a threshold is only meaningful alongside the
+ * source it was set on, and the two travel together.
+ */
+const RATING_FILTER_SOURCES = {
+  imdb: { column: 'rating_imdb_num', sortable: 'imdb', max: 10 },
+  rt: { column: 'rating_rt_num', sortable: 'rottenTomatoes', max: 100 },
+  metacritic: { column: 'rating_meta_num', sortable: 'metacritic', max: 100 },
+  tmdb: { column: 'tmdb_rating', sortable: 'tmdb', max: 10 },
+};
+
+/** `{ source, value }` when both are usable, otherwise null (no filter). */
+function normalizeRatingFilter(input) {
+  if (!input || typeof input !== 'object') return null;
+  const spec = RATING_FILTER_SOURCES[input.source];
+  const value = Number(input.value);
+  if (!spec || !Number.isFinite(value) || value <= 0 || value > spec.max) return null;
+  return { source: input.source, value };
+}
+
+/**
+ * The same test in JavaScript, for lists built outside SQL (the watchlist).
+ * A title with no score from that source does not pass: "IMDb 7 and up" that
+ * lets in titles IMDb has not rated is not the filter that was asked for.
+ */
+function meetsRatingFilter(item, filter) {
+  if (!filter) return true;
+  const spec = RATING_FILTER_SOURCES[filter.source];
+  const score = Number(item?.sortableRatings?.[spec.sortable]);
+  return Number.isFinite(score) && score >= filter.value;
+}
+
 async function readCachedCatalog(
   db,
   {
@@ -1269,6 +1304,7 @@ async function readCachedCatalog(
     yearMax = null,
     runtimeMin = null,
     runtimeMax = null,
+    minRating = null,
     excludeWatchedForUserId = null,
     excludeWatchlistForUserId = null,
   }
@@ -1320,6 +1356,16 @@ async function readCachedCatalog(
   if (yearMax) {
     filters.push('CAST(year AS INTEGER) <= ?');
     params.push(Number(yearMax));
+  }
+
+  // Minimum rating. A title that source has not scored is left out, as with
+  // running time: NULL never compares true, and a missing score stored as 0
+  // is below any threshold normalizeRatingFilter accepts.
+  const ratingFilter = normalizeRatingFilter(minRating);
+  if (ratingFilter) {
+    const { column } = RATING_FILTER_SOURCES[ratingFilter.source];
+    filters.push(`${column} >= ?`);
+    params.push(ratingFilter.value);
   }
 
   // Running time. A title whose runtime is not known yet (NULL) or that TMDB
@@ -2041,6 +2087,9 @@ async function getPersonTitlesOnPlatforms(
 }
 
 module.exports = {
+  normalizeRatingFilter,
+  meetsRatingFilter,
+  RATING_FILTER_SOURCES,
   AUTO_SYNC_MS,
   ensureCatalogTables,
   // Exported for unit testing

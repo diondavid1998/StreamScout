@@ -264,10 +264,12 @@ struct TitleDetails: Decodable {
     let directors: [String]?
     let cast: [CastMember]?
     let watchmode: WatchmodeExtras?
+    /// The scores the server holds for this title, whichever screen opened it.
+    let ratings: DetailRatings?
 
     enum CodingKeys: String, CodingKey {
         case tmdbId, title, overview, tagline, posterUrl, backdropUrl, releaseDate
-        case runtime, numberOfSeasons, genres, directors, cast, watchmode
+        case runtime, numberOfSeasons, genres, directors, cast, watchmode, ratings
     }
 
     /// Every field on its own, so one the server reshapes costs that field.
@@ -298,6 +300,25 @@ struct TitleDetails: Decodable {
         cast = (try? c.decodeIfPresent([FailableDecodable<CastMember>].self, forKey: .cast))?
             .compactMap(\.value)
         watchmode = try? c.decodeIfPresent(WatchmodeExtras.self, forKey: .watchmode)
+        ratings = try? c.decodeIfPresent(DetailRatings.self, forKey: .ratings)
+    }
+}
+
+/// Field by field, so a score in an unexpected shape costs only that score.
+struct DetailRatings: Decodable {
+    let tmdb: Double?
+    let imdb: String?
+    let rottenTomatoes: String?
+    let metacritic: String?
+
+    enum CodingKeys: String, CodingKey { case tmdb, imdb, rottenTomatoes, metacritic }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        tmdb = try? c.decodeIfPresent(Double.self, forKey: .tmdb)
+        imdb = try? c.decodeIfPresent(String.self, forKey: .imdb)
+        rottenTomatoes = try? c.decodeIfPresent(String.self, forKey: .rottenTomatoes)
+        metacritic = try? c.decodeIfPresent(String.self, forKey: .metacritic)
     }
 }
 
@@ -1427,6 +1448,124 @@ struct DiscoveryResponse: Decodable {
         profile = try c.decode(DiscoveryProfile.self, forKey: .profile)
         exhausted = try c.decodeIfPresent(Bool.self, forKey: .exhausted) ?? false
     }
+}
+
+// MARK: - Minimum rating
+
+/// A floor on one rating source. Each source keeps its own scale (IMDb and
+/// TMDb out of 10, Rotten Tomatoes and Metacritic out of 100), so the
+/// threshold always travels with the source it was set on.
+struct RatingFilter: Codable, Equatable, Hashable {
+    let source: String   // imdb | rt | metacritic | tmdb
+    let value: Double
+
+    var label: String {
+        let number = value.truncatingRemainder(dividingBy: 1) == 0 ? String(Int(value)) : String(format: "%.1f", value)
+        switch source {
+        case "imdb": return "IMDb \(number)+"
+        case "rt": return "RT \(number)%+"
+        case "metacritic": return "Metacritic \(number)+"
+        case "tmdb": return "TMDb \(number)+"
+        default: return "\(source) \(number)+"
+        }
+    }
+
+    var asBody: [String: Any] { ["source": source, "value": value] }
+
+    /// The choices the filter offers, grouped by source.
+    static let presets: [(source: String, title: String, options: [RatingFilter])] = [
+        ("imdb", "IMDb", [6.5, 7.0, 7.5, 8.0].map { RatingFilter(source: "imdb", value: $0) }),
+        ("rt", "Rotten Tomatoes", [60.0, 75.0, 90.0].map { RatingFilter(source: "rt", value: $0) }),
+        ("metacritic", "Metacritic", [60.0, 70.0, 80.0].map { RatingFilter(source: "metacritic", value: $0) }),
+        ("tmdb", "TMDb", [7.0, 7.5, 8.0].map { RatingFilter(source: "tmdb", value: $0) }),
+    ]
+}
+
+// MARK: - Tonight
+
+/// What the reader asked for on the Tonight screen, in the server's words.
+struct TonightSlate: Codable, Equatable {
+    var genres: [String] = []
+    var runtime: String = "any"   // any | short | feature | epic
+    var crew: String = "any"      // any | solo | date | family | friends
+    var tone: String = "any"      // any | light | dark
+    var scale: String = "any"     // any | cosy | epic
+    var mediaType: String = "all" // all | movie | tv
+    var minRating: RatingFilter? = nil
+
+    var asBody: [String: Any] {
+        var body: [String: Any] = ["genres": genres, "runtime": runtime, "crew": crew, "tone": tone,
+                                   "scale": scale, "mediaType": mediaType]
+        if let minRating { body["minRating"] = minRating.asBody }
+        return body
+    }
+}
+
+struct TonightPick: Decodable, Identifiable {
+    var id: String { itemId }
+    let rank: Int
+    let itemId: String
+    let title: String
+    let year: Int?
+    let mediaType: String?
+    let posterUrl: String?
+    let overview: String?
+    let genres: [String]
+    let runtime: Int?
+    let availableOn: [String]
+    let purchaseOn: [PurchaseOffer]?
+    /// Why it is here, strongest first. With Ask, the first line is the
+    /// model's own sentence about this title.
+    let why: [String]
+    let hiddenGem: Bool
+    let onWatchlist: Bool
+
+    var runtimeText: String? {
+        guard let runtime, runtime > 0 else { return nil }
+        let h = runtime / 60, m = runtime % 60
+        return h > 0 ? "\(h)h \(String(format: "%02d", m))m" : "\(m)m"
+    }
+
+    var asCatalogItem: CatalogItem {
+        CatalogItem(
+            id: itemId, title: title, mediaType: mediaType, year: year, overview: overview,
+            posterUrl: posterUrl, genres: genres, availableOn: availableOn, purchaseOn: purchaseOn
+        )
+    }
+}
+
+struct TonightResponse: Decodable {
+    let slate: TonightSlate
+    let picks: [TonightPick]
+    let gems: [TonightPick]
+    /// Ask only: the model's one-line read of the request.
+    let summary: String?
+    /// Ask only: false when the model could not choose and the ranked list
+    /// stood in for it.
+    let aiPicked: Bool?
+    /// Ask only: the request matched nothing as read, so it was widened.
+    let loosened: Bool?
+
+    private enum CodingKeys: String, CodingKey { case slate, picks, gems, summary, aiPicked, loosened }
+
+    /// Pick by pick, so one the app cannot read is dropped on its own.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        slate = (try? c.decode(TonightSlate.self, forKey: .slate)) ?? TonightSlate()
+        picks = ((try? c.decode([FailableDecodable<TonightPick>].self, forKey: .picks)) ?? []).compactMap(\.value)
+        gems = ((try? c.decode([FailableDecodable<TonightPick>].self, forKey: .gems)) ?? []).compactMap(\.value)
+        summary = try? c.decode(String.self, forKey: .summary)
+        aiPicked = try? c.decode(Bool.self, forKey: .aiPicked)
+        loosened = try? c.decode(Bool.self, forKey: .loosened)
+    }
+}
+
+/// Whether the server can answer in words, and whether this reader said yes.
+struct AIStatus: Decodable {
+    let configured: Bool
+    let consented: Bool
+    let available: Bool
+    let budgetExhausted: Bool
 }
 
 // MARK: - Offline snapshots

@@ -93,6 +93,8 @@ struct CatalogView: View {
     @State private var languageFilters: Set<String> = []
     @State private var yearMin = ""
     @State private var yearMax = ""
+    /// A floor on one rating source; nil is no floor.
+    @State private var minRating: RatingFilter?
     /// Lives on AppState so it is remembered across launches. On by default.
     private var hideWatched: Bool { app.hideWatched }
     @State private var watchlistOnly = false
@@ -395,6 +397,26 @@ struct CatalogView: View {
                     )
                 }
                 .buttonStyle(ScaleButtonStyle())
+                // A floor on one source. Titles that source has not scored yet
+                // are left out while it is on, so the list can be shorter
+                // than the catalog until ratings are filled in.
+                Menu {
+                    Button("Any rating") { minRating = nil; page = 1; Task { await fetch() } }
+                    ForEach(RatingFilter.presets, id: \.source) { group in
+                        Section(group.title) {
+                            ForEach(group.options, id: \.self) { option in
+                                Button {
+                                    minRating = option; page = 1; Task { await fetch() }
+                                } label: {
+                                    if minRating == option { Label(option.label, systemImage: "checkmark") }
+                                    else { Text(option.label) }
+                                }
+                            }
+                        }
+                    }
+                } label: {
+                    FilterChip(label: minRating?.label ?? "Rating", icon: "star", active: minRating != nil)
+                }
                 // Always shown. It used to appear only when the phone's own
                 // watched list was non-empty, which a history imported from
                 // Letterboxd never fills — and with hiding now on by default,
@@ -663,6 +685,7 @@ struct CatalogView: View {
         page == 1 && genreFilters.isEmpty && languageFilters.isEmpty
             && serviceFilters.isEmpty
             && yearMin.isEmpty && yearMax.isEmpty
+            && minRating == nil
             && !watchlistOnly && !streamingWatchlistOnly
     }
 
@@ -707,6 +730,10 @@ struct CatalogView: View {
         if !languageFilters.isEmpty       { params["languageFilters"] = languageFilters.joined(separator: ",") }
         if !yearMin.isEmpty               { params["yearMin"] = yearMin }
         if !yearMax.isEmpty               { params["yearMax"] = yearMax }
+        if let minRating {
+            params["minRatingSource"] = minRating.source
+            params["minRating"] = String(minRating.value)
+        }
         // Said explicitly either way. It used to be sent only when the phone's
         // own watched list was non-empty — but a history imported from
         // Letterboxd lives on the server, so a phone that had never marked

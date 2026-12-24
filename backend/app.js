@@ -17,6 +17,8 @@ const {
   ensureScopeSynced,
   getPersonTitlesOnPlatforms,
   readCachedCatalog,
+  normalizeRatingFilter,
+  meetsRatingFilter,
   getWatchlistItemsWithAvailability,
   hydrateSavedTitleRatings,
   buildScopeKey,
@@ -26,6 +28,7 @@ const {
 } = require('./catalogCache');
 const { getTitleDetails, ensureAnalyticsDetails, PAYLOAD_SENTINEL_KEY } = require('./titleCache');
 const ai = require('./ai');
+const { tonightPicks, askTonight } = require('./tonight');
 const { ensureWatchmodeTables, getWatchmodeDetails } = require('./watchmode');
 const {
   ensureDiscoveryTables, buildDiscoveryQueue, recordSwipe, forgetSwipe,
@@ -727,6 +730,31 @@ function createApp(db, { disableRateLimit = false, rateLimitMax = null } = {}) {
    * builds already on people's phones work without an update. Both shapes are
    * accepted, because payloads cached before the change are still served.
    */
+  async function readDetailRatings(details) {
+    const ratings = {
+      tmdb: typeof details?.voteAverage === 'number' && details.voteAverage > 0 ? details.voteAverage : null,
+      imdb: null,
+      rottenTomatoes: null,
+      metacritic: null,
+    };
+    const imdbId = details?.imdbId;
+    if (!imdbId) return ratings;
+    try {
+      const row = await getRow(
+        db,
+        'SELECT rating_imdb, rating_rt, rating_meta FROM title_ratings WHERE imdb_id = ?',
+        [imdbId]
+      );
+      const clean = (value) => (value && value !== 'N/A' ? value : null);
+      ratings.imdb = clean(row?.rating_imdb);
+      ratings.rottenTomatoes = clean(row?.rating_rt);
+      ratings.metacritic = clean(row?.rating_meta);
+    } catch (e) {
+      console.warn('[details] ratings lookup failed:', e.message);
+    }
+    return ratings;
+  }
+
   const toClientDetails = (details) => {
     if (!details || !Array.isArray(details.directors)) return details;
     const directors = details.directors
@@ -765,7 +793,12 @@ function createApp(db, { disableRateLimit = false, rateLimitMax = null } = {}) {
         console.warn('[watchmode] lookup failed:', e.message);
       }
 
-      const payload = toClientDetails(details);
+      // Every score the server already holds for this title, so the sheet can
+      // show them however it was opened. It used to show only the ratings the
+      // screen that opened it happened to carry — which for a recommendation
+      // card, a Tonight pick or a person page was none. Read from the shared
+      // ratings cache only: opening a title never spends an OMDB request.
+      const payload = { ...toClientDetails(details), ratings: await readDetailRatings(details) };
       res.json(watchmode ? { ...payload, watchmode } : payload);
     } catch (e) {
       res.status(500).json({ error: 'Failed to fetch title details', details: e.message });
@@ -1663,6 +1696,64 @@ function createApp(db, { disableRateLimit = false, rateLimitMax = null } = {}) {
     }
   });
 
+  // ── Tonight ───────────────────────────────────────────────────────────────
+  // "What should we watch?" from the reader's own services. The slate works
+  // without a model; Ask turns a sentence into the same slate and lets the
+  // model choose among what it found (see tonight.js).
+
+  async function tonightScope(userId) {
+    const row = await getRow(db, 'SELECT platforms, languages FROM users WHERE id = ?', [userId]);
+    if (!row) return null;
+    let platforms = [];
+    let languages = [];
+    try { platforms = normalizePlatformKeys(JSON.parse(row.platforms || '[]')); } catch { platforms = []; }
+    try { languages = JSON.parse(row.languages || '[]'); } catch { languages = []; }
+    return { platforms, scopeKey: buildScopeKey(platforms, DEFAULT_REGION, languages) };
+  }
+
+  const excludeList = (value) => (Array.isArray(value)
+    ? value.filter((id) => typeof id === 'string').slice(0, 200)
+    : []);
+
+  app.post('/tonight', catalogLimiter, authenticateToken, async (req, res) => {
+    try {
+      const scope = await tonightScope(req.user.id);
+      if (!scope) return res.status(401).json({ error: 'Account no longer exists. Sign in again.' });
+      const body = req.body || {};
+      res.json(await tonightPicks(db, req.user.id, {
+        ...scope,
+        slate: body.slate || {},
+        hideWatched: body.hideWatched !== false,
+        exclude: excludeList(body.exclude),
+        surprise: body.surprise === true,
+      }));
+    } catch (e) {
+      console.error('[tonight] failed:', e.message);
+      res.status(500).json({ error: 'Could not find picks for tonight' });
+    }
+  });
+
+  app.post('/tonight/ask', authenticateToken, aiLimiter, async (req, res) => {
+    try {
+      const scope = await tonightScope(req.user.id);
+      if (!scope) return res.status(401).json({ error: 'Account no longer exists. Sign in again.' });
+      const body = req.body || {};
+      res.json(await askTonight(db, req.user.id, {
+        ...scope,
+        text: body.text,
+        hideWatched: body.hideWatched !== false,
+        exclude: excludeList(body.exclude),
+      }));
+    } catch (e) {
+      if (e instanceof ai.AiError) {
+        const status = e.code === 'invalid_input' ? 400 : ai.httpStatusFor(e);
+        return res.status(status).json({ error: e.message, code: e.code });
+      }
+      console.error('[tonight/ask] failed:', e.message);
+      res.status(500).json({ error: 'Could not answer that' });
+    }
+  });
+
   // tier 2 can spend up to forty TMDB calls on a cold cache, so it gets the
   // analytics budget rather than the catalog's — the two would starve each
   // other otherwise.
@@ -1816,6 +1907,12 @@ function createApp(db, { disableRateLimit = false, rateLimitMax = null } = {}) {
     };
     const runtimeMin = parseMinutes(req.query.runtimeMin);
     const runtimeMax = parseMinutes(req.query.runtimeMax);
+    // A minimum score on one source: ?minRatingSource=imdb&minRating=7.
+    // Anything unusable is no filter rather than an error.
+    const ratingFilter = normalizeRatingFilter({
+      source: req.query.minRatingSource,
+      value: req.query.minRating,
+    });
     const hideWatched = req.query.hideWatched === 'true';
     const watchlistOnly = req.query.watchlistOnly === 'true';
     // Narrows the watchlist view to titles currently streaming on the user's
@@ -1905,6 +2002,9 @@ function createApp(db, { disableRateLimit = false, rateLimitMax = null } = {}) {
         if (yearMax) {
           items = items.filter((item) => item.year && parseInt(item.year, 10) <= yearMax);
         }
+        if (ratingFilter) {
+          items = items.filter((item) => meetsRatingFilter(item, ratingFilter));
+        }
         if (hideWatched && watchedIds.size) {
           items = items.filter((item) => !watchedIds.has(item.id));
         }
@@ -1966,6 +2066,7 @@ function createApp(db, { disableRateLimit = false, rateLimitMax = null } = {}) {
         yearMax,
         runtimeMin,
         runtimeMax,
+        minRating: ratingFilter,
         excludeWatchedForUserId: hideWatched ? req.user.id : null,
       });
       warmSavedRatings(db, req.user.id);

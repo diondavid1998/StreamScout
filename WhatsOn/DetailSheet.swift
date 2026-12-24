@@ -670,22 +670,30 @@ struct DetailSheet: View {
 
     func buildRatings() -> [MovieCardView.RatingEntry] {
         var out: [MovieCardView.RatingEntry] = []
-        if let v = movie.tmdbRating, v > 0 {
+        // What the opening screen carried, else what the details call brought.
+        // A recommendation card, a Tonight pick or a person page carries no
+        // scores, and the sheet used to show none for them.
+        let fromServer = details?.ratings
+        let tmdb = movie.tmdbRating ?? fromServer?.tmdb
+        let imdb = movie.imdbRating ?? fromServer?.imdb
+        let rt = movie.rottenTomatoesRating ?? fromServer?.rottenTomatoes
+        let meta = movie.metacriticRating ?? fromServer?.metacritic
+        if let v = tmdb, v > 0 {
             out.append(.init(label: "TMDb", value: String(format: "%.1f", v), logoAsset: "tmdb",
                              color: Color(red: 0.133, green: 0.729, blue: 0.502)))
         }
-        if let v = movie.imdbRating, !v.isEmpty, v != "N/A" {
+        if let v = imdb, !v.isEmpty, v != "N/A" {
             out.append(.init(label: "IMDb", value: v, logoAsset: "imdb",
                              color: Color(red: 0.945, green: 0.702, blue: 0.102)))
         }
-        if let v = movie.rottenTomatoesRating, !v.isEmpty, v != "N/A" {
+        if let v = rt, !v.isEmpty, v != "N/A" {
             let numStr = v.components(separatedBy: CharacterSet.decimalDigits.inverted).joined()
             let pct = Int(numStr) ?? 0
             let fresh = pct >= 60
             out.append(.init(label: "RT", value: "\(pct)%", logoAsset: fresh ? "rt_fresh" : "rt_rotten",
                              color: fresh ? Color(red: 0.98, green: 0.36, blue: 0.22) : Color(red: 0.5, green: 0.7, blue: 0.22)))
         }
-        if let v = movie.metacriticRating, !v.isEmpty, v != "N/A" {
+        if let v = meta, !v.isEmpty, v != "N/A" {
             out.append(.init(label: "MC", value: v, logoAsset: "metacritic",
                              color: Color(red: 1.0, green: 0.69, blue: 0.0)))
         }
