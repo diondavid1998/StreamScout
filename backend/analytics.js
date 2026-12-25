@@ -2186,6 +2186,149 @@ function buildTasteLine(scorecard, crowd) {
 }
 
 /**
+ * "Lately", against everything before it.
+ *
+ * The rest of the page describes a whole history, and a history of a thousand
+ * films barely moves when ten more are logged — which is why the opening line
+ * read the same on every visit. This is the part that does move: what the last
+ * few months look like next to the reader's usual, in what they watch and how
+ * they rate it. The window is the last three months, widened to a year when
+ * three months is too thin to say anything about.
+ */
+const RECENT_WINDOWS = [{ days: 90, words: 'the last three months' }, { days: 365, words: 'the last year' }];
+const RECENT_MIN_FILMS = 8;
+const RECENT_MIN_GENRE_FILMS = 3;
+const RECENT_MIN_SHARE_GAP = 0.1;
+const RECENT_MIN_RATING_GAP = 0.25;
+
+function buildRecentLine(rows, userMean, now = new Date()) {
+  const dated = rows.filter((r) => r.watchedOn && r.resolved);
+  if (!dated.length) return null;
+  let window = null;
+  for (const spec of RECENT_WINDOWS) {
+    const cutoff = new Date(now.getTime() - spec.days * 86400000).toISOString().slice(0, 10);
+    const recentRows = dated.filter((r) => r.watchedOn >= cutoff);
+    const films = new Set(recentRows.map((r) => r.filmKey)).size;
+    if (films >= RECENT_MIN_FILMS) { window = { ...spec, rows: recentRows, cutoff }; break; }
+  }
+  if (!window) return null;
+
+  // Shares are per film, over films looked up, so a rewatch speaks once and an
+  // unresolved title does not count as "no genre".
+  const shareOf = (list) => {
+    const byFilm = new Map();
+    for (const r of list) if (!byFilm.has(r.filmKey)) byFilm.set(r.filmKey, r);
+    const counts = new Map();
+    for (const film of byFilm.values()) {
+      for (const genre of distinct(film.genres)) counts.set(genre.key, (counts.get(genre.key) || 0) + 1);
+    }
+    return { counts, total: byFilm.size };
+  };
+  const recent = shareOf(window.rows);
+  // "Usual" is everything before the window, so the recent films are not
+  // half of what they are being compared with.
+  const before = shareOf(dated.filter((r) => r.watchedOn < window.cutoff));
+  if (before.total < RECENT_MIN_FILMS) return null;
+
+  let rising = null;
+  let falling = null;
+  const genres = new Set([...recent.counts.keys(), ...before.counts.keys()]);
+  for (const genre of genres) {
+    const nowCount = recent.counts.get(genre) || 0;
+    const nowShare = nowCount / recent.total;
+    const thenShare = (before.counts.get(genre) || 0) / before.total;
+    const gap = nowShare - thenShare;
+    if (nowCount >= RECENT_MIN_GENRE_FILMS && gap >= RECENT_MIN_SHARE_GAP && (!rising || gap > rising.gap)) {
+      rising = { genre, gap, nowCount, thenShare };
+    }
+    if (thenShare >= 0.15 && gap <= -RECENT_MIN_SHARE_GAP && (!falling || gap < falling.gap)) {
+      falling = { genre, gap, nowCount, thenShare };
+    }
+  }
+
+  // Ratings over the window only, against your overall average.
+  const recentRatings = ratedFilms(window.rows).map((r) => r.rating);
+  const recentMean = recentRatings.length >= 5 ? mean(recentRatings) : null;
+  const ratingGap = recentMean !== null && userMean !== null ? recentMean - userMean : null;
+
+  const parts = [];
+  const shift = rising || falling;
+  if (shift) {
+    parts.push(`you've watched ${rising ? 'more' : 'less'} ${shift.genre} than usual `
+      + `(${shift.nowCount} of your ${recent.total} films, against ${Math.round(shift.thenShare * 100)}% before)`);
+  }
+  if (ratingGap !== null && Math.abs(ratingGap) >= RECENT_MIN_RATING_GAP) {
+    parts.push(`you've been rating ${ratingGap > 0 ? 'higher' : 'lower'} than usual `
+      + `(${starText(recentMean)} against your ${starText(userMean)} average)`);
+  }
+  if (!parts.length) return null;
+  return `Over ${window.words}, ${parts.join(', and ')}.`;
+}
+
+/** The decade you rate highest, weighted so a handful of films cannot win it. */
+function buildDecadeLine(rated, userMean) {
+  if (userMean === null) return null;
+  const stats = new Map();
+  for (const film of rated) {
+    const decade = decadeOf(film.year);
+    if (!decade) continue;
+    const s = stats.get(decade) || { n: 0, sum: 0 };
+    s.n += 1;
+    s.sum += film.rating;
+    stats.set(decade, s);
+  }
+  let best = null;
+  for (const [decade, s] of stats) {
+    if (s.n < 5) continue;
+    const weighted = shrinkToward(s.sum, s.n, userMean) - userMean;
+    if (weighted >= MEANINGFUL_GAP && (!best || weighted > best.weighted)) best = { decade, weighted, ...s };
+  }
+  return best
+    ? `The ${best.decade} are your best decade: ${starText(best.sum / best.n)} on average over ${best.n} films.`
+    : null;
+}
+
+/** The director or actor who most reliably lands for you. */
+function buildSureThingLine(sureThings) {
+  const top = sureThings?.people?.[0];
+  if (!top) return null;
+  const who = top.role === 'director' ? `${top.label}'s films` : `Films with ${top.label}`;
+  return `${who} rarely miss: ${top.hits} of ${top.films} at ${starText(sureThings.hitLine)} or more.`;
+}
+
+/** A gap from the crowd the opening sentence did not already name. */
+function buildCrowdLine(crowd, alreadySaid) {
+  const pick = [...(crowd?.above || []), ...(crowd?.below || [])]
+    .sort((a, b) => Math.abs(b.delta) - Math.abs(a.delta))
+    .find((e) => !alreadySaid.includes(e.label));
+  if (!pick) return null;
+  const subject = pick.kind === 'director' ? `${pick.label}'s films`
+    : pick.kind === 'decade' ? `films from the ${pick.label}`
+      : pick.kind === 'language' ? `${pick.label}-language films`
+        : `${pick.label} films`;
+  return `You rate ${subject} ${gapText(pick.delta)} ${pick.delta > 0 ? 'above' : 'below'} the crowd, `
+    + `over ${pick.films} films.`;
+}
+
+/**
+ * Several true things rather than one, for the card to step through.
+ *
+ * The first is the original summary, so nothing that read well is lost; the
+ * "lately" line follows it, because it is the one that changes from month to
+ * month. Every sentence restates something the page shows further down.
+ */
+function buildTasteLines(rows, rated, userMean, { tasteLine, crowd, sureThings }, now) {
+  const lines = [
+    tasteLine,
+    buildRecentLine(rows, userMean, now),
+    buildSureThingLine(sureThings),
+    buildDecadeLine(rated, userMean),
+    buildCrowdLine(crowd, tasteLine || ''),
+  ];
+  return lines.filter(Boolean);
+}
+
+/**
  * Everything the overview leads with. `context` carries the watchlist and
  * Discover history read alongside the diary; both are optional and every
  * block that needs them drops out when they are missing.
@@ -2201,12 +2344,15 @@ function buildInsights(rows, summary, context = {}) {
   const genres = buildGenreScorecard(rows, rated, userMean);
   const crowd = buildCrowdSplits(rated, offset);
   const ratingStyle = buildRatingStyle(rated, offset);
+  const tasteLine = buildTasteLine(genres, crowd);
+  const sureThings = buildSureThings(rated, userMean);
 
   return {
-    tasteLine: buildTasteLine(genres, crowd),
+    tasteLine,
+    tasteLines: buildTasteLines(rows, rated, userMean, { tasteLine, crowd, sureThings }, context.now),
     genres,
     crowd,
-    sureThings: buildSureThings(rated, userMean),
+    sureThings,
     blindSpots: buildBlindSpots(rows, rated, userMean, picks),
     picks: picks ? picks.payload : null,
     ratingStyle,

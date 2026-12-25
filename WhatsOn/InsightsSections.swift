@@ -25,6 +25,9 @@ struct InsightsSections: View {
     /// Whether "What to watch next" shows only what is on the reader's
     /// services, which is the question on a given evening.
     @State private var onServicesOnly = true
+    /// Which taste sentence is showing. Nil until tapped: the card then starts
+    /// on today's, so it reads differently from one day to the next.
+    @State private var tasteIndex: Int?
 
     private var palette: AppTheme { theme.current }
     private static let over = Color(hex: "#2E9E6B")
@@ -35,7 +38,11 @@ struct InsightsSections: View {
             // In the order the questions were ranked: the core answers first,
             // then the ones worth a look, then the ones for fun.
             Group {
-                if let line = insights.tasteLine { tasteLineCard(line) }
+                if let lines = insights.tasteLines, !lines.isEmpty {
+                    tasteLineCard(lines)
+                } else if let line = insights.tasteLine {
+                    tasteLineCard([line])
+                }
                 if let genres = insights.genres, !genres.genres.isEmpty { genreScorecard(genres) }
                 if let crowd = insights.crowd { crowdCard(crowd) }
                 if let sure = insights.sureThings, !sure.people.isEmpty { sureThingsCard(sure) }
@@ -63,16 +70,37 @@ struct InsightsSections: View {
 
     // MARK: Taste in a sentence
 
-    private func tasteLineCard(_ line: String) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("YOUR TASTE IN A SENTENCE")
-                .font(.caption2.weight(.bold)).tracking(0.7)
-                .foregroundColor(.mkMuted)
-            Text(line)
+    private func tasteLineCard(_ lines: [String]) -> some View {
+        let count = lines.count
+        let today = Calendar.current.ordinality(of: .day, in: .year, for: Date()) ?? 0
+        let index = ((tasteIndex ?? today) % count + count) % count
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("YOUR TASTE IN A SENTENCE")
+                    .font(.caption2.weight(.bold)).tracking(0.7)
+                    .foregroundColor(.mkMuted)
+                Spacer()
+                if count > 1 {
+                    Label("\(index + 1) of \(count)", systemImage: "arrow.right")
+                        .labelStyle(.titleAndIcon)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundColor(palette.accent)
+                }
+            }
+            Text(lines[index])
                 .font(.body.weight(.medium))
                 .foregroundColor(.mkText)
                 .fixedSize(horizontal: false, vertical: true)
+                .id(index)
+                .transition(.opacity)
         }
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard count > 1 else { return }
+            withAnimation(.easeInOut(duration: 0.2)) { tasteIndex = index + 1 }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityHint(count > 1 ? "Tap for another" : "")
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(14)
         .background(palette.accent.opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
