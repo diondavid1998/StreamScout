@@ -808,6 +808,9 @@ struct WatchlistFilm: Decodable, Identifiable {
 /// any it cannot support from the history it has, rather than sending zeroes.
 struct AnalyticsInsights: Decodable {
     let tasteLine: String?
+    /// Several true sentences, the first being `tasteLine`; one of them is
+    /// about the last few months. Absent from servers that predate it.
+    let tasteLines: [String]?
     let genres: InsightGenreScorecard?
     let crowd: InsightCrowd?
     let sureThings: InsightSureThings?
