@@ -207,9 +207,30 @@ function readExport(files) {
     seen.add(key);
     entries.push({ ...entry, isLiked: liked.has(key) ? 1 : 0 });
   }
+  // ratings.csv is the reader's *current* score for each film; a diary row's
+  // rating is only what they gave on that day. The two part ways whenever a
+  // film was logged without stars and rated afterwards, or re-rated later —
+  // and this loop used to skip every ratings.csv row for a film the diary
+  // already had, so the current score was thrown away. A film logged unrated
+  // and scored on its page then counted as unrated everywhere: absent from
+  // its director's average, its genre's, and every "highest rated" list.
+  //
+  // The score goes on the film's latest viewing, because the analytics read a
+  // film's rating from its most recent rated viewing. Earlier viewings keep
+  // what was given at the time.
+  const latestViewing = new Map();
+  for (const entry of entries) {
+    const key = filmKey(entry.name, entry.year);
+    const current = latestViewing.get(key);
+    if (!current || (entry.watchedOn || '') >= (current.watchedOn || '')) latestViewing.set(key, entry);
+  }
   for (const entry of ratings) {
     const key = filmKey(entry.name, entry.year);
-    if (seen.has(key)) continue;
+    if (seen.has(key)) {
+      const viewing = latestViewing.get(key);
+      if (viewing && entry.rating !== null) viewing.rating = entry.rating;
+      continue;
+    }
     seen.add(key);
     entries.push({ ...entry, isLiked: liked.has(key) ? 1 : 0 });
   }
