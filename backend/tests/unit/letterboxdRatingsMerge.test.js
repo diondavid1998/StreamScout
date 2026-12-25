@@ -52,6 +52,18 @@ describe('ratings.csv and the diary', () => {
     expect(byDate).toEqual({ '2019-05-01': 3, '2026-02-01': 4.5 });
   });
 
+  test('an older ratings.csv score does not undo a later re-log', () => {
+    const result = exportOf({
+      diary: [
+        '2026-01-05,Dune: Part Two,2024,https://boxd.it/f,4.5,,,2026-01-05',
+        '2026-03-02,Dune: Part Two,2024,https://boxd.it/f,5,Yes,,2026-03-02',
+      ],
+      ratings: ['2026-01-05,Dune: Part Two,2024,https://boxd.it/f,4.5'],
+    });
+    const byDate = Object.fromEntries(rowsFor(result, 'Dune: Part Two').map((e) => [e.watchedOn, e.rating]));
+    expect(byDate).toEqual({ '2026-01-05': 4.5, '2026-03-02': 5 });
+  });
+
   test('a diary rating stands when ratings.csv has none for the film', () => {
     const result = exportOf({
       diary: ['2024-01-01,Enemy,2013,https://boxd.it/d,3.5,,,2024-01-01'],

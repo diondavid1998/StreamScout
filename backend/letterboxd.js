@@ -159,6 +159,9 @@ function toEntry(row, kind) {
     // A diary row carries both: "Watched Date" is when it was seen, "Date" is
     // when it was logged. The first is the one any time analysis wants.
     watchedOn: parseDate(row[COLUMNS.watchedDate]) || (kind === 'diary' ? parseDate(row[COLUMNS.date]) : null),
+    // The row's own "Date": when it was logged, or for ratings.csv when the
+    // rating was last set. Only used to tell which of two ratings is newer.
+    loggedOn: parseDate(row[COLUMNS.date]),
     isRewatch: /^(yes|true|1)$/i.test(String(row[COLUMNS.rewatch] || '').trim()) ? 1 : 0,
     tags: parseTags(row[COLUMNS.tags]),
     uri: (row[COLUMNS.uri] || '').trim() || null,
@@ -217,7 +220,9 @@ function readExport(files) {
   //
   // The score goes on the film's latest viewing, because the analytics read a
   // film's rating from its most recent rated viewing. Earlier viewings keep
-  // what was given at the time.
+  // what was given at the time. It replaces a rating that viewing already has
+  // only when it was set on or after the day of that viewing: a ratings.csv
+  // row dated before a later re-log is the older opinion, not the newer one.
   const latestViewing = new Map();
   for (const entry of entries) {
     const key = filmKey(entry.name, entry.year);
@@ -228,7 +233,9 @@ function readExport(files) {
     const key = filmKey(entry.name, entry.year);
     if (seen.has(key)) {
       const viewing = latestViewing.get(key);
-      if (viewing && entry.rating !== null) viewing.rating = entry.rating;
+      const viewingDate = viewing?.loggedOn || viewing?.watchedOn || '';
+      const newer = viewing && (viewing.rating === null || (entry.loggedOn && entry.loggedOn >= viewingDate));
+      if (newer && entry.rating !== null) viewing.rating = entry.rating;
       continue;
     }
     seen.add(key);
