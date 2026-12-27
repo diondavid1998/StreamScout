@@ -7,6 +7,7 @@
 //
 
 import SwiftUI
+import WidgetKit
 
 // MARK: - Root Router
 
@@ -14,8 +15,8 @@ struct ContentView: View {
     @State private var app = AppState()
     @Environment(ThemeManager.self) private var themeManager
     @Environment(\.scenePhase) private var scenePhase
-    /// A pending widget refresh, so a burst of watchlist changes costs one request.
-    @State private var widgetRefresh: Task<Void, Never>?
+    /// The title a tap on the Home Screen widget asked for.
+    @State private var openedFromWidget: CatalogItem?
 
     var body: some View {
         ZStack {
@@ -39,29 +40,24 @@ struct ContentView: View {
             }
         }
         .animation(.spring(response: 0.34, dampingFraction: 0.86), value: app.notice)
-        .environment(app)
-        // The Home Screen widget reads a snapshot the app keeps for it; these
-        // are the moments it may have gone stale.
-        .task(id: app.page) {
-            if app.page == .catalog { await WidgetSync.refresh(token: app.token) }
+        .onOpenURL { url in
+            guard !app.token.isEmpty, let title = TonightTitle(deepLink: url) else { return }
+            openedFromWidget = CatalogItem(
+                id: title.itemId, title: title.title, mediaType: title.mediaType, year: title.year,
+                posterUrl: title.posterUrl, availableOn: title.availableOn, runtime: title.runtime
+            )
         }
+        .sheet(item: $openedFromWidget) { item in
+            DetailSheet(movie: item).environment(app)
+        }
+        // Signing in, changing services and marking things watched all move the
+        // widget's pick. Leaving the app is the one moment that covers them all.
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active && app.page == .catalog { scheduleWidgetRefresh(after: 0) }
+            if phase == .background {
+                WidgetCenter.shared.reloadTimelines(ofKind: TonightWidgetKind.tonight)
+            }
         }
-        .onChange(of: app.watchlistIds) { _, _ in
-            // A moment's delay: the add or remove is sent to the server at the
-            // same time, and the snapshot should reflect it.
-            if app.page == .catalog { scheduleWidgetRefresh(after: 3) }
-        }
-    }
-
-    private func scheduleWidgetRefresh(after seconds: Double) {
-        widgetRefresh?.cancel()
-        widgetRefresh = Task {
-            if seconds > 0 { try? await Task.sleep(for: .seconds(seconds)) }
-            guard !Task.isCancelled else { return }
-            await WidgetSync.refresh(token: app.token)
-        }
+        .environment(app)
     }
 }
 
