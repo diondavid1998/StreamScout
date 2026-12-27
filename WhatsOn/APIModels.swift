@@ -4,7 +4,7 @@ import SwiftUI
 // MARK: - API Config
 
 struct API {
-    static let baseURL = "https://streamscore-backend-production.up.railway.app"
+    static let baseURL = Backend.baseURL
     static let appName = Brand.displayName
 }
 

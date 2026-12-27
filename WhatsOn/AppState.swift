@@ -9,6 +9,7 @@
 import SwiftUI
 import Observation
 import Security
+import WidgetKit
 
 @MainActor
 enum KeychainStore {
@@ -364,6 +365,8 @@ final class AppState {
         currentlyWatchingIds = []
 
         KeychainStore.delete()
+        // At once, so the last account's pick does not stay on the Home Screen.
+        WidgetCenter.shared.reloadTimelines(ofKind: TonightWidgetKind.tonight)
         defaults.removeObject(forKey: tokenKey)
         defaults.removeObject(forKey: usernameKey)
         defaults.removeObject(forKey: platformsKey)
