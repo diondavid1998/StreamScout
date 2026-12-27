@@ -26,7 +26,7 @@ Backend runs on **Railway** (no sleep, persistent disk). The client is the nativ
 
 1. Open `WhatsOn.xcodeproj` in Xcode 26 or later.
 2. Set your signing team on the **WhatsOn** target.
-3. Point the app at your Railway URL by editing `API.baseURL` in `WhatsOn/APIModels.swift`.
+3. Point the app at your Railway URL by editing `Backend.baseURL` in `WhatsOn/TonightShared.swift`.
 4. Build to a device, or archive and upload to TestFlight.
 
 > `FRONTEND_URL` on Railway only gates browser CORS. The iOS app is not a browser
@@ -97,6 +97,7 @@ WhatsOn/
 │   └── package.json
 ├── logo/                 # Source logo assets
 ├── WhatsOn/          # iOS Swift app
+├── WhatsOnWidget/    # Home Screen widget (Watch Tonight)
 ├── WhatsOn.xcodeproj/
 └── README.md
 ```
@@ -151,7 +152,7 @@ npx nodemon index.js
 ### iOS Setup
 
 Open `WhatsOn.xcodeproj` in Xcode 26+, set a signing team, and run. Point
-`API.baseURL` in `WhatsOn/APIModels.swift` at your backend.
+`Backend.baseURL` in `WhatsOn/TonightShared.swift` at your backend.
 
 ---
 

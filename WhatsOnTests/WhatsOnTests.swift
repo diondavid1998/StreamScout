@@ -93,6 +93,69 @@ final class WhatsOnTests: XCTestCase {
         XCTAssertNil(defaults.stringArray(forKey: "mk_currently_watching_ids"))
     }
 
+    // MARK: - Watch Tonight widget
+
+    private func tonight(_ ids: String..., day: Int = 0) -> TonightState {
+        var state = TonightState(day: day)
+        state.receive(ids.map { TonightTitle(itemId: $0, title: $0) })
+        return state
+    }
+
+    func testAWidgetLinkCarriesThePickToTheApp() throws {
+        let title = TonightTitle(
+            itemId: "movie-550", title: "Me & You + 100%?", year: 2005, mediaType: "movie",
+            posterUrl: "https://image.tmdb.org/t/p/w500/a.jpg", runtime: 91, availableOn: ["Netflix", "Disney+"]
+        )
+        XCTAssertEqual(TonightTitle(deepLink: try XCTUnwrap(title.deepLink)), title)
+        XCTAssertNil(TonightTitle(deepLink: try XCTUnwrap(URL(string: "whatson://title?id=movie-1"))))
+        XCTAssertNil(TonightTitle(deepLink: try XCTUnwrap(URL(string: "https://title?id=movie-1&name=A"))))
+    }
+
+    /// The watchlist comes from `/movies`, which names the id differently.
+    /// The year has to read as text as well as a number.
+    func testTheWidgetReadsTitlesFromBothRoutes() throws {
+        let titles = try JSONDecoder().decode([TonightTitle].self, from: Data(#"""
+        [{"id":"movie-550","title":"Fight Club","year":"1999","mediaType":"movie","availableOn":["Hulu"],"posterUrl":null},
+         {"itemId":"tv-1399","title":"Game of Thrones","year":2011,"why":["On your watchlist"]}]
+        """#.utf8))
+        XCTAssertEqual(titles.map(\.itemId), ["movie-550", "tv-1399"])
+        XCTAssertEqual(titles.map(\.year), [1999, 2011])
+        XCTAssertEqual(titles[0].availableOn, ["Hulu"])
+    }
+
+    func testTheWidgetStartsEachDayOnAnotherTitle() {
+        var state = tonight("a", "b", "c", day: 1)
+        XCTAssertEqual(state.current?.itemId, "b")
+        state.begin(day: 2)
+        XCTAssertEqual(state.current?.itemId, "c")
+    }
+
+    func testPickingAnotherGoesRoundTheListOnceThenAsksForMore() {
+        var state = tonight("a", "b", "c", day: 1)
+        XCTAssertTrue(state.advance())
+        XCTAssertEqual(state.current?.itemId, "c")
+        XCTAssertTrue(state.advance())
+        XCTAssertEqual(state.current?.itemId, "a")
+        XCTAssertFalse(state.advance())
+        XCTAssertEqual(state.passed, ["b", "c", "a"])
+    }
+
+    func testARefreshKeepsThePickOnShowWhileItIsStillInTheList() {
+        var state = tonight("a", "b", "c", day: 1)
+        state.receive(["c", "b"].map { TonightTitle(itemId: $0, title: $0) })
+        XCTAssertEqual(state.current?.itemId, "b")
+        state.receive([TonightTitle(itemId: "d", title: "d")])
+        XCTAssertEqual(state.current?.itemId, "d")
+    }
+
+    func testAWatchedTitleLeavesTheWidget() {
+        var state = tonight("a", "b")
+        XCTAssertTrue(state.remove("a"))
+        XCTAssertEqual(state.current?.itemId, "b")
+        XCTAssertFalse(state.remove("b"))
+        XCTAssertNil(state.current)
+    }
+
     // MARK: - Letterboxd export reading
 
     /// The rows an import could not resolve, as the summary lists them.

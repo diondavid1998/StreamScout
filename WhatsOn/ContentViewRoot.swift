@@ -7,12 +7,16 @@
 //
 
 import SwiftUI
+import WidgetKit
 
 // MARK: - Root Router
 
 struct ContentView: View {
     @State private var app = AppState()
     @Environment(ThemeManager.self) private var themeManager
+    @Environment(\.scenePhase) private var scenePhase
+    /// The title a tap on the Home Screen widget asked for.
+    @State private var openedFromWidget: CatalogItem?
 
     var body: some View {
         ZStack {
@@ -36,6 +40,23 @@ struct ContentView: View {
             }
         }
         .animation(.spring(response: 0.34, dampingFraction: 0.86), value: app.notice)
+        .onOpenURL { url in
+            guard !app.token.isEmpty, let title = TonightTitle(deepLink: url) else { return }
+            openedFromWidget = CatalogItem(
+                id: title.itemId, title: title.title, mediaType: title.mediaType, year: title.year,
+                posterUrl: title.posterUrl, availableOn: title.availableOn, runtime: title.runtime
+            )
+        }
+        .sheet(item: $openedFromWidget) { item in
+            DetailSheet(movie: item).environment(app)
+        }
+        // Signing in, changing services and marking things watched all move the
+        // widget's pick. Leaving the app is the one moment that covers them all.
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background {
+                WidgetCenter.shared.reloadTimelines(ofKind: TonightWidgetKind.tonight)
+            }
+        }
         .environment(app)
     }
 }
