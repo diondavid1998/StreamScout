@@ -377,6 +377,8 @@ final class AppState {
         FeedSnapshot.clear()
         AnalyticsSnapshot.clear()
         CurrentlyWatchingSnapshot.clear()
+        // The widget must not keep showing this account's watchlist.
+        WidgetSync.clear()
         page = .auth
     }
 }

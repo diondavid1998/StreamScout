@@ -843,4 +843,39 @@ final class WhatsOnTests: XCTestCase {
         XCTAssertTrue(response.cards.isEmpty)
         XCTAssertTrue(response.exhausted)
     }
+
+    // MARK: Home Screen widget
+
+    func testWidgetKeepsOnlyTitlesStreamingOnTheReadersServicesAndCapsTheList() throws {
+        func item(_ id: Int, on services: [String]) -> CatalogItem {
+            CatalogItem(id: "movie-\(id)", title: "Film \(id)", mediaType: "movie", year: 2020,
+                        posterUrl: "https://image.tmdb.org/t/p/w500/p\(id).jpg", availableOn: services)
+        }
+        let items = [item(1, on: ["Netflix"]), item(2, on: [])]
+            + (3...12).map { item($0, on: ["Max"]) }
+
+        let titles = WidgetSync.titles(from: items)
+
+        XCTAssertEqual(titles.count, WidgetShared.maxTitles)
+        XCTAssertFalse(titles.contains { $0.id == "movie-2" }, "a title on none of the reader's services is left out")
+        XCTAssertEqual(titles.first?.services, ["Netflix"])
+        // The widget asks for the smaller poster.
+        XCTAssertEqual(titles.first?.thumbnailUrl?.absoluteString, "https://image.tmdb.org/t/p/w185/p1.jpg")
+    }
+
+    func testWidgetSnapshotSurvivesAWriteAndRead() throws {
+        let snapshot = WatchlistWidgetSnapshot(
+            signedIn: true,
+            updatedAt: Date(timeIntervalSince1970: 1_800_000_000),
+            titles: [WidgetTitle(id: "tv-1", title: "Severance", year: 2022, mediaType: "tv",
+                                 posterUrl: nil, services: ["Apple TV+"])]
+        )
+        WidgetShared.save(snapshot)
+        XCTAssertEqual(WidgetShared.load(), snapshot)
+
+        // Signing out replaces it, so the next account never sees this list.
+        WidgetSync.clear()
+        XCTAssertEqual(WidgetShared.load()?.signedIn, false)
+        XCTAssertEqual(WidgetShared.load()?.titles, [])
+    }
 }
