@@ -103,6 +103,12 @@ struct CatalogView: View {
     @State private var streamingWatchlistOnly = false
     @State private var selectedDetail: CatalogItem? = nil
     @State private var pollingTask: Task<Void, Never>?
+    /// The request for what is on screen now. A new filter cancels it.
+    @State private var fetchTask: Task<Void, Never>?
+    /// Counts requests, so an answer to an older one is never shown. Without
+    /// this, tapping Movies while the All request was still out could end with
+    /// the All answer landing last and filling the grid with series.
+    @State private var fetchGeneration = 0
     @State private var searchText = ""
     @State private var searchResults: [CatalogItem] = []
     @State private var isSearchActive = false
@@ -157,19 +163,19 @@ struct CatalogView: View {
         }
         .sheet(isPresented: $showServicePicker) {
             ServiceFilterSheet(available: app.selectedPlatforms, selected: $serviceFilters) {
-                page = 1; Task { await fetch() }
+                page = 1; reload()
             }
         }
         .sheet(isPresented: $showGenrePicker) {
-            GenrePickerSheet(selected: $genreFilters) { page = 1; Task { await fetch() } }
+            GenrePickerSheet(selected: $genreFilters) { page = 1; reload() }
         }
         .sheet(isPresented: $showLanguagePicker) {
             LanguagePickerSheet(selected: $languageFilters, available: app.selectedLanguages) {
-                page = 1; Task { await fetch() }
+                page = 1; reload()
             }
         }
         .sheet(isPresented: $showYearFilter) {
-            YearFilterSheet(yearMin: $yearMin, yearMax: $yearMax) { page = 1; Task { await fetch() } }
+            YearFilterSheet(yearMin: $yearMin, yearMax: $yearMax) { page = 1; reload() }
         }
         .sheet(item: $selectedDetail) { movie in
             DetailSheet(movie: movie).environment(app)
@@ -186,7 +192,7 @@ struct CatalogView: View {
         .onChange(of: mainTab) { previous, tab in
             // Services and languages are edited on Profile now, so coming back
             // to the catalog from there is when it may need building afresh.
-            if previous == .profile && tab == .explore { page = 1; Task { await fetch() } }
+            if previous == .profile && tab == .explore { page = 1; reload() }
             if tab != .explore {
                 isSearchActive = false
                 searchTask?.cancel()
@@ -196,7 +202,7 @@ struct CatalogView: View {
             }
         }
         .onChange(of: showSettingsView) { _, open in
-            if !open && mainTab == .explore { page = 1; Task { await fetch() } }
+            if !open && mainTab == .explore { page = 1; reload() }
         }
         .sensoryFeedback(.selection, trigger: mainTab)
         .onDisappear { pollingTask?.cancel(); searchTask?.cancel() }
@@ -261,7 +267,7 @@ struct CatalogView: View {
                             .font(.title3).bold().foregroundColor(.mkMuted)
                         Text(err).font(.subheadline).foregroundColor(.mkMuted.opacity(0.7))
                             .multilineTextAlignment(.center).padding(.horizontal, 40)
-                        MKButton(label: "Retry", icon: "arrow.clockwise") { Task { await fetch() } }
+                        MKButton(label: "Retry", icon: "arrow.clockwise") { reload() }
                             .frame(maxWidth: 180).padding(.top, 4)
                         Spacer()
                     }
@@ -296,7 +302,7 @@ struct CatalogView: View {
                 .font(.title.weight(.bold))
                 .foregroundColor(.mkText)
             Spacer()
-            IconButton(icon: "arrow.clockwise", spinning: isLoading) { Task { await fetch() } }
+            IconButton(icon: "arrow.clockwise", spinning: isLoading) { reload() }
         }
         .padding(.horizontal, 12)
     }
@@ -360,7 +366,11 @@ struct CatalogView: View {
             HStack(spacing: 4) {
                 Menu {
                     ForEach([("tv","TV Shows"),("movie","Movies"),("all","All Titles"),("documentary","Documentary")], id: \.0) { k, l in
-                        Button(l) { mediaType = k; page = 1; Task { await fetch() } }
+                        Button(l) {
+                            mediaType = k; page = 1
+                            narrowShownTitles(to: k)
+                            reload()
+                        }
                     }
                 } label: {
                     FilterChip(label: mediaTypeLabel, icon: "tv", active: mediaType != "all")
@@ -371,7 +381,7 @@ struct CatalogView: View {
                     // last time — and the backend has been recording the answer
                     // in `first_seen_at` since long before anything asked for it.
                     ForEach([("recently_added","Just Added"),("popularity","Popularity"),("tmdb","TMDb"),("imdb","IMDb"),("rotten_tomatoes","Rotten Tomatoes"),("metacritic","Metacritic"),("release_date","Release Date"),("title","A–Z")], id: \.0) { k, l in
-                        Button(l) { sortBy = k; page = 1; Task { await fetch() } }
+                        Button(l) { sortBy = k; page = 1; reload() }
                     }
                 } label: {
                     FilterChip(label: sortLabel, icon: "arrow.up.arrow.down", active: sortBy != "popularity")
@@ -401,12 +411,12 @@ struct CatalogView: View {
                 // are left out while it is on, so the list can be shorter
                 // than the catalog until ratings are filled in.
                 Menu {
-                    Button("Any rating") { minRating = nil; page = 1; Task { await fetch() } }
+                    Button("Any rating") { minRating = nil; page = 1; reload() }
                     ForEach(RatingFilter.presets, id: \.source) { group in
                         Section(group.title) {
                             ForEach(group.options, id: \.self) { option in
                                 Button {
-                                    minRating = option; page = 1; Task { await fetch() }
+                                    minRating = option; page = 1; reload()
                                 } label: {
                                     if minRating == option { Label(option.label, systemImage: "checkmark") }
                                     else { Text(option.label) }
@@ -423,7 +433,7 @@ struct CatalogView: View {
                 // a missing chip would hide watched films with no way to show
                 // them again.
                 Button {
-                    app.saveHideWatched(!hideWatched); page = 1; Task { await fetch() }
+                    app.saveHideWatched(!hideWatched); page = 1; reload()
                 } label: {
                     FilterChip(
                         label: hideWatched ? "Hiding Watched" : "Showing Watched",
@@ -435,7 +445,7 @@ struct CatalogView: View {
                     watchlistOnly.toggle()
                     // The two watchlist views are alternatives, not layers.
                     if watchlistOnly { streamingWatchlistOnly = false }
-                    page = 1; Task { await fetch() }
+                    page = 1; reload()
                 } label: {
                     FilterChip(
                         label: "From Watchlist",
@@ -447,7 +457,7 @@ struct CatalogView: View {
                     Button {
                         streamingWatchlistOnly.toggle()
                         if streamingWatchlistOnly { watchlistOnly = false }
-                        page = 1; Task { await fetch() }
+                        page = 1; reload()
                     } label: {
                         FilterChip(
                             label: "Streaming Watchlist",
@@ -517,7 +527,7 @@ struct CatalogView: View {
 
     var paginationBar: some View {
         HStack(spacing: 12) {
-            Button { page = max(1, page - 1); Task { await fetch() } } label: {
+            Button { page = max(1, page - 1); reload() } label: {
                 Image(systemName: "chevron.left")
                     .frame(width: 40, height: 40)
                     .background(Color.mkSurface)
@@ -529,7 +539,7 @@ struct CatalogView: View {
             Text("Page \(page) of \(totalPages)")
                 .font(.caption).foregroundColor(.mkMuted).frame(maxWidth: .infinity)
 
-            Button { page = min(totalPages, page + 1); Task { await fetch() } } label: {
+            Button { page = min(totalPages, page + 1); reload() } label: {
                 Image(systemName: "chevron.right")
                     .frame(width: 40, height: 40)
                     .background(Color.mkSurface)
@@ -711,7 +721,24 @@ struct CatalogView: View {
         totalPages = cached.meta?.totalPages ?? totalPages
     }
 
+    /// Fetches for the current filters, dropping any request still out.
+    @MainActor func reload() {
+        fetchTask?.cancel()
+        fetchTask = Task { await fetch() }
+    }
+
+    /// Takes the other type off the grid at once, while the server is asked
+    /// for a full page of the one picked.
+    @MainActor func narrowShownTitles(to type: String) {
+        movies = movies.narrowed(toType: type)
+    }
+
     @MainActor func fetch() async {
+        fetchGeneration += 1
+        let generation = fetchGeneration
+        /// False once a newer request has started or this one was cancelled:
+        /// its answer, or its failure, is no longer about what is on screen.
+        func stillCurrent() -> Bool { generation == fetchGeneration && !Task.isCancelled }
         isLoading = true; errorMsg = nil
         var params: [String: String] = [
             "page":      String(page),
@@ -748,6 +775,7 @@ struct CatalogView: View {
         do {
             let fetched: (value: CatalogResponse, data: Data) =
                 try await APIService.shared.getWithData("/movies", params: params, token: app.token)
+            guard stillCurrent() else { return }
             let resp = fetched.value
             let raw = fetched.data
             if let serverError = resp.error, resp.catalog.isEmpty {
@@ -773,6 +801,7 @@ struct CatalogView: View {
         } catch APIError.unauthorized {
             app.logout()
         } catch {
+            guard stillCurrent() else { return }
             errorMsg = (error as? APIError)?.errorDescription ?? error.localizedDescription
         }
         isLoading = false
@@ -807,6 +836,19 @@ struct CatalogView: View {
                 await fetch()
                 if meta?.refreshing != true { break }
             }
+        }
+    }
+}
+
+
+extension Array where Element == CatalogItem {
+    /// The titles of one type, as the server filters them: "movie", "tv" or
+    /// "documentary" (by genre). Anything else keeps them all.
+    func narrowed(toType type: String) -> [CatalogItem] {
+        switch type {
+        case "movie", "tv": return filter { $0.mediaType == type }
+        case "documentary": return filter { $0.genres?.contains("Documentary") == true }
+        default: return self
         }
     }
 }

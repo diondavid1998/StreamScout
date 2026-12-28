@@ -786,6 +786,20 @@ final class WhatsOnTests: XCTestCase {
         XCTAssertNil(older.purchaseOn)
     }
 
+    /// Picking Movies in Explore takes series off the grid at once, before the
+    /// server's page arrives, and never leaves one behind.
+    func testChoosingATypeNarrowsTheGridToThatType() throws {
+        let items = try decode([CatalogItem].self, #"""
+        [{"id":"movie-1","title":"Film","mediaType":"movie","genres":["Drama"]},
+         {"id":"tv-2","title":"Show","mediaType":"tv","genres":["Comedy"]},
+         {"id":"movie-3","title":"Doc","mediaType":"movie","genres":["Documentary"]}]
+        """#)
+        XCTAssertEqual(items.narrowed(toType: "movie").map(\.id), ["movie-1", "movie-3"])
+        XCTAssertEqual(items.narrowed(toType: "tv").map(\.id), ["tv-2"])
+        XCTAssertEqual(items.narrowed(toType: "documentary").map(\.id), ["movie-3"])
+        XCTAssertEqual(items.narrowed(toType: "all").count, 3)
+    }
+
     /// A suggestion no subscription covers has an empty `availableOn`, so
     /// without the storefronts the card would say nothing about where to watch.
     func testADiscoveryCardCarriesStorefrontsWhenNothingStreamsIt() throws {
