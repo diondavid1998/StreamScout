@@ -54,7 +54,7 @@ struct ContentView: View {
         // widget's pick. Leaving the app is the one moment that covers them all.
         .onChange(of: scenePhase) { _, phase in
             if phase == .background {
-                WidgetCenter.shared.reloadTimelines(ofKind: TonightWidgetKind.tonight)
+                WidgetCenter.shared.reloadAllTimelines()
             }
         }
         .environment(app)

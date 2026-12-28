@@ -366,7 +366,7 @@ final class AppState {
 
         KeychainStore.delete()
         // At once, so the last account's pick does not stay on the Home Screen.
-        WidgetCenter.shared.reloadTimelines(ofKind: TonightWidgetKind.tonight)
+        WidgetCenter.shared.reloadAllTimelines()
         defaults.removeObject(forKey: tokenKey)
         defaults.removeObject(forKey: usernameKey)
         defaults.removeObject(forKey: platformsKey)

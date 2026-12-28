@@ -203,6 +203,81 @@ final class WhatsOnTests: XCTestCase {
         XCTAssertEqual(state.page(perPage: 4), 0)
     }
 
+    // MARK: - Poster Shelf widget
+
+    private func shelfTitle(_ id: String, _ name: String, type: String = "movie", runtime: Int? = nil,
+                            imdb: Double? = nil, tmdb: Double? = nil, critics: Int? = nil,
+                            released: String? = nil) -> TonightTitle {
+        TonightTitle(itemId: id, title: name, mediaType: type, runtime: runtime,
+                     imdbScore: imdb, tmdbScore: tmdb, criticsScore: critics, releaseDate: released)
+    }
+
+    func testTheShelfReadsScoresFromTheServer() throws {
+        let titles = try JSONDecoder().decode([TonightTitle].self, from: Data(#"""
+        [{"id":"movie-1","title":"A","ratings":{"imdb":"8.5/10","rottenTomatoes":"94%","tmdb":7.9},"releaseDate":"2019-05-30","runtime":132},
+         {"id":"movie-2","title":"B","ratings":{"imdb":null,"rottenTomatoes":null,"tmdb":0}}]
+        """#.utf8))
+        XCTAssertEqual(titles[0].imdbScore, 8.5)
+        XCTAssertEqual(titles[0].criticsScore, 94)
+        XCTAssertEqual(titles[0].tmdbScore, 7.9)
+        XCTAssertEqual(titles[0].releaseDate, "2019-05-30")
+        XCTAssertNil(titles[1].crowdScore, "a zero is no score")
+        // What the widget saves reads back the same.
+        let saved = try JSONDecoder().decode([TonightTitle].self, from: JSONEncoder().encode(titles))
+        XCTAssertEqual(saved, titles)
+    }
+
+    func testTheShelfSortsWithMissingValuesLast() {
+        let titles = [
+            shelfTitle("a", "Alpha", runtime: 150, imdb: 7.0, critics: 60),
+            shelfTitle("b", "bravo", runtime: nil, imdb: nil, tmdb: 8.0),
+            shelfTitle("c", "Charlie", runtime: 95, imdb: 9.0, critics: 90),
+            shelfTitle("d", "Delta", runtime: 120),
+        ]
+        func order(_ sort: ShelfSort) -> [String] {
+            Shelf.arrange(titles, ShelfOptions(sort: sort), day: 0).map(\.itemId)
+        }
+        XCTAssertEqual(order(.highestRated), ["c", "b", "a", "d"], "IMDb, else TMDB, unscored last")
+        XCTAssertEqual(order(.critics), ["c", "a", "b", "d"])
+        XCTAssertEqual(order(.shortest), ["c", "d", "a", "b"])
+        XCTAssertEqual(order(.alphabetical), ["a", "b", "c", "d"], "case does not matter")
+        XCTAssertEqual(order(.popular), ["a", "b", "c", "d"], "the server's order stands")
+    }
+
+    func testTheDailyShuffleStartsSomewhereNewEachDay() {
+        let titles = ["a", "b", "c"].map { shelfTitle($0, $0) }
+        XCTAssertEqual(Shelf.arrange(titles, ShelfOptions(), day: 1).map(\.itemId), ["b", "c", "a"])
+        XCTAssertEqual(Shelf.arrange(titles, ShelfOptions(), day: 2).map(\.itemId), ["c", "a", "b"])
+        XCTAssertEqual(Shelf.arrange([], ShelfOptions(), day: 2), [])
+    }
+
+    func testTheShelfFiltersByTypeAndLength() {
+        let titles = [
+            shelfTitle("short", "Short", runtime: 85),
+            shelfTitle("feature", "Feature", runtime: 118),
+            shelfTitle("epic", "Epic", runtime: 170),
+            shelfTitle("unknown", "Unknown"),
+            shelfTitle("series", "Series", type: "tv", runtime: 50),
+        ]
+        func ids(_ kind: ShelfKind = .all, _ length: ShelfLength = .any) -> [String] {
+            Shelf.arrange(titles, ShelfOptions(sort: .popular, kind: kind, length: length), day: 0).map(\.itemId)
+        }
+        XCTAssertEqual(ids(), ["short", "feature", "epic", "unknown", "series"])
+        XCTAssertEqual(ids(.movies), ["short", "feature", "epic", "unknown"])
+        XCTAssertEqual(ids(.series), ["series"])
+        XCTAssertEqual(ids(.all, .under90), ["short", "series"], "an unknown length is left out")
+        XCTAssertEqual(ids(.movies, .under120), ["short", "feature"])
+        XCTAssertEqual(ids(.all, .epic), ["epic"])
+    }
+
+    func testEachShelfSettingHasItsOwnSavedList() {
+        let keys = Set(ShelfSort.allCases.map { ShelfOptions(sort: $0).cacheKey })
+        XCTAssertEqual(keys.count, ShelfSort.allCases.count)
+        XCTAssertNotEqual(ShelfOptions(forYou: true).cacheKey, ShelfOptions().cacheKey)
+        XCTAssertEqual(TonightTitle(itemId: "m", title: "M", imdbScore: 8.04).badge(for: .highestRated), "8.0")
+        XCTAssertEqual(TonightTitle(itemId: "m", title: "M", imdbScore: 8, criticsScore: 91).badge(for: .critics), "91%")
+    }
+
     // MARK: - Letterboxd export reading
 
     /// The rows an import could not resolve, as the summary lists them.

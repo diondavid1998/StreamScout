@@ -85,21 +85,29 @@ enum TonightAPI {
         switch source {
         case .watchlist:
             // The same request as the app's Streaming Watchlist: saved titles
-            // that are on one of the reader's services now. The first one for a
-            // long list is slow, while the server looks each title up.
-            let data = try await send("GET", "/movies", query: [
+            // that are on one of the reader's services now.
+            return try await catalog(query: [
                 "watchlistOnly": "true", "streamingOnly": "true", "hideWatched": "true",
                 "sortBy": "recently_added", "limit": "100",
-            ], timeout: 25, token: token)
-            guard let response = try? JSONDecoder().decode(Items.self, from: data) else { throw TonightError.unavailable }
-            return response.items.compactMap(\.value).filter { !exclude.contains($0.itemId) }
+            ], token: token).filter { !exclude.contains($0.itemId) }
         case .forYou:
-            let data = try await send(
-                "POST", "/tonight", body: ["slate": [String: Any](), "exclude": exclude], token: token
-            )
-            guard let response = try? JSONDecoder().decode(Picks.self, from: data) else { throw TonightError.unavailable }
-            return response.picks.compactMap(\.value)
+            return try await picks(slate: [:], exclude: exclude, token: token)
         }
+    }
+
+    /// `/movies`. The first request for a long watchlist is slow, while the
+    /// server looks each title up.
+    static func catalog(query: [String: String], token: String) async throws -> [TonightTitle] {
+        let data = try await send("GET", "/movies", query: query, timeout: 25, token: token)
+        guard let response = try? JSONDecoder().decode(Items.self, from: data) else { throw TonightError.unavailable }
+        return response.items.compactMap(\.value)
+    }
+
+    /// `/tonight`, ranked for the reader.
+    static func picks(slate: [String: Any], exclude: [String], token: String) async throws -> [TonightTitle] {
+        let data = try await send("POST", "/tonight", body: ["slate": slate, "exclude": exclude], token: token)
+        guard let response = try? JSONDecoder().decode(Picks.self, from: data) else { throw TonightError.unavailable }
+        return response.picks.compactMap(\.value)
     }
 
     static func markWatched(_ title: TonightTitle, token: String) async throws {

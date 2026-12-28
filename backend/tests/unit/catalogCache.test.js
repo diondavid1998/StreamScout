@@ -178,7 +178,7 @@ describe('every ordering is total', () => {
   // the guarantee is what is asserted.
   const SORTS = [
     'title', 'release_date', 'release_date_asc', 'recently_added',
-    'tmdb', 'imdb', 'rotten_tomatoes', 'metacritic', 'popularity',
+    'tmdb', 'imdb', 'rotten_tomatoes', 'metacritic', 'popularity', 'runtime',
     'anything-unrecognised',
   ];
 

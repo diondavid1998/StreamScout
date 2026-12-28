@@ -144,4 +144,49 @@ describe('watchlist views', () => {
 
     expect(res.body.items.map((i) => i.title)).toEqual(['Not Streaming', 'On Netflix']);
   });
+
+  describe('running time', () => {
+    beforeEach(async () => {
+      await run(
+        db,
+        `INSERT INTO watchlist_items (user_id, item_id, media_type, title) VALUES (1, 'movie-30', 'movie', 'Unknown Length')`
+      );
+      const runtimes = { 10: 150, 20: 95, 30: undefined };
+      fetchTitleDetails.mockImplementation(async (_mediaType, id) => ({
+        id,
+        title: { 10: 'On Netflix', 20: 'Not Streaming', 30: 'Unknown Length' }[id],
+        genres: [],
+        popularity: 10 * id,
+        runtime: runtimes[id],
+        'watch/providers': { results: {} },
+      }));
+    });
+
+    const titles = (res) => res.body.items.map((i) => i.title);
+    const get = (query) => request(app).get(`/movies?watchlistOnly=true&${query}`).set('Authorization', `Bearer ${token}`);
+
+    it('sorts shortest first, with unknown lengths last', async () => {
+      const res = await get('sortBy=runtime');
+      expect(res.status).toBe(200);
+      expect(titles(res)).toEqual(['Not Streaming', 'On Netflix', 'Unknown Length']);
+      expect(res.body.items.map((i) => i.runtime)).toEqual([95, 150, null]);
+    });
+
+    it('filters by length, leaving out titles whose length is unknown', async () => {
+      expect(titles(await get('runtimeMax=100'))).toEqual(['Not Streaming']);
+      expect(titles(await get('runtimeMin=120&sortBy=title'))).toEqual(['On Netflix']);
+    });
+
+    it("uses the catalog's running time for a title cached before runtimes were kept", async () => {
+      await get('sortBy=title');
+      await run(db, `UPDATE watchlist_streaming_cache SET runtime = NULL WHERE item_id = 'movie-30'`);
+      await run(
+        db,
+        `INSERT INTO catalog_cache_entries (scope_key, media_type, tmdb_id, title, runtime, updated_at)
+         VALUES ('any-scope', 'movie', 30, 'Unknown Length', 80, '2026-01-01')`
+      );
+      const res = await get('sortBy=runtime');
+      expect(titles(res)).toEqual(['Unknown Length', 'Not Streaming', 'On Netflix']);
+    });
+  });
 });

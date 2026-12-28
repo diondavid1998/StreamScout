@@ -31,10 +31,18 @@ struct TonightTitle: Codable, Equatable, Identifiable {
     var runtime: Int?
     var availableOn: [String] = []
     var why: [String] = []
+    /// For the Poster Shelf: IMDb and TMDB out of ten, Rotten Tomatoes in
+    /// percent, and the release date the server sorts "newest" by.
+    var imdbScore: Double?
+    var tmdbScore: Double?
+    var criticsScore: Int?
+    var releaseDate: String?
 
     init(itemId: String, title: String, year: Int? = nil, mediaType: String? = nil,
          posterUrl: String? = nil, runtime: Int? = nil,
-         availableOn: [String] = [], why: [String] = []) {
+         availableOn: [String] = [], why: [String] = [],
+         imdbScore: Double? = nil, tmdbScore: Double? = nil, criticsScore: Int? = nil,
+         releaseDate: String? = nil) {
         self.itemId = itemId
         self.title = title
         self.year = year
@@ -43,10 +51,22 @@ struct TonightTitle: Codable, Equatable, Identifiable {
         self.runtime = runtime
         self.availableOn = availableOn
         self.why = why
+        self.imdbScore = imdbScore
+        self.tmdbScore = tmdbScore
+        self.criticsScore = criticsScore
+        self.releaseDate = releaseDate
     }
 
     /// `/tonight` calls it `itemId`; `/movies` calls it `id`.
     private enum CatalogKeys: String, CodingKey { case id }
+
+    /// The server's form: `{"imdb": "8.5/10", "rottenTomatoes": "94%", "tmdb": 7.9}`.
+    private enum RatingKeys: String, CodingKey { case ratings }
+    private struct ServerRatings: Decodable {
+        let imdb: String?
+        let rottenTomatoes: String?
+        let tmdb: Double?
+    }
 
     /// Only the id and the title are essential; anything else the server
     /// reshapes costs that field and not the pick.
@@ -66,6 +86,21 @@ struct TonightTitle: Codable, Equatable, Identifiable {
         runtime = try? c.decode(Int.self, forKey: .runtime)
         availableOn = (try? c.decode([String].self, forKey: .availableOn)) ?? []
         why = (try? c.decode([String].self, forKey: .why)) ?? []
+        releaseDate = try? c.decode(String.self, forKey: .releaseDate)
+
+        // Saved by the widget under its own names; sent by the server nested.
+        imdbScore = try? c.decode(Double.self, forKey: .imdbScore)
+        tmdbScore = try? c.decode(Double.self, forKey: .tmdbScore)
+        criticsScore = try? c.decode(Int.self, forKey: .criticsScore)
+        if let ratings = try? decoder.container(keyedBy: RatingKeys.self)
+            .decode(ServerRatings.self, forKey: .ratings) {
+            func leadingNumber(_ text: String?) -> Double? {
+                text.flatMap { Double($0.prefix { $0.isNumber || $0 == "." }) }
+            }
+            imdbScore = imdbScore ?? leadingNumber(ratings.imdb).flatMap { $0 > 0 ? $0 : nil }
+            criticsScore = criticsScore ?? leadingNumber(ratings.rottenTomatoes).map { Int($0) }
+            tmdbScore = tmdbScore ?? ratings.tmdb.flatMap { $0 > 0 ? $0 : nil }
+        }
     }
 }
 
