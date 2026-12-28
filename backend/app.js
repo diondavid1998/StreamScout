@@ -691,36 +691,50 @@ function createApp(db, { disableRateLimit = false, rateLimitMax = null } = {}) {
     // looked saved while matching nothing at all.
     const storedPlatforms = normalizePlatformKeys(platforms);
 
-    // UPDATE, not upsert: a token for a deleted account must not recreate it.
-    db.run(
-      'UPDATE users SET platforms = ?, languages = ? WHERE id = ?',
-      [
-        JSON.stringify(storedPlatforms),
-        JSON.stringify(Array.isArray(languages) ? languages : []),
-        req.user.id,
-      ],
-      function (err) {
-        if (err) return res.status(500).json({ error: 'Update failed' });
-        if (this.changes === 0) {
-          return res.status(401).json({ error: 'Account no longer exists. Sign in again.' });
+    // What was picked before, to tell an addition from a removal below.
+    db.get('SELECT platforms FROM users WHERE id = ?', [req.user.id], (readErr, before) => {
+      let previous = [];
+      try { previous = normalizePlatformKeys(JSON.parse(before?.platforms || '[]')); } catch { previous = []; }
+      const added = storedPlatforms.some((key) => !previous.includes(key));
+
+      // UPDATE, not upsert: a token for a deleted account must not recreate it.
+      db.run(
+        'UPDATE users SET platforms = ?, languages = ? WHERE id = ?',
+        [
+          JSON.stringify(storedPlatforms),
+          JSON.stringify(Array.isArray(languages) ? languages : []),
+          req.user.id,
+        ],
+        function (err) {
+          if (err) return res.status(500).json({ error: 'Update failed' });
+          if (this.changes === 0) {
+            return res.status(401).json({ error: 'Account no longer exists. Sign in again.' });
+          }
+          // A saved title's availability is computed against the selection — "on
+          // Netflix" only means something to someone who has Netflix — so changing
+          // the selection makes every cached row an answer to the wrong question.
+          //
+          // Nothing expired them before. The rows carry a `checked_at`, but
+          // `isAvailabilityFresh` short-circuits to true whenever CATALOG_SYNC_HOURS
+          // is unset, which is the default: this server refreshes when asked and
+          // not on a timer. So picking a new service changed nothing at all in the
+          // watchlist view, indefinitely, until someone pressed Refresh Catalog.
+          //
+          // Marked rather than deleted, and the re-fetch is lazy on the next read,
+          // so saving your services never blocks on a walk of the whole watchlist.
+          //
+          // Only an added service needs it. Reads trim every row to the current
+          // selection, so a removal is right at once; re-asking TMDB about the
+          // whole list for one made the next read slow enough that the widget
+          // gave up and kept showing the service just removed.
+          if (added || readErr) {
+            invalidateWatchlistAvailability(db, req.user.id)
+              .catch((e) => console.error('[platforms] could not invalidate availability:', e.message));
+          }
+          res.json({ success: true });
         }
-        // A saved title's availability is computed against the selection — "on
-        // Netflix" only means something to someone who has Netflix — so changing
-        // the selection makes every cached row an answer to the wrong question.
-        //
-        // Nothing expired them before. The rows carry a `checked_at`, but
-        // `isAvailabilityFresh` short-circuits to true whenever CATALOG_SYNC_HOURS
-        // is unset, which is the default: this server refreshes when asked and
-        // not on a timer. So picking a new service changed nothing at all in the
-        // watchlist view, indefinitely, until someone pressed Refresh Catalog.
-        //
-        // Marked rather than deleted, and the re-fetch is lazy on the next read,
-        // so saving your services never blocks on a walk of the whole watchlist.
-        invalidateWatchlistAvailability(db, req.user.id)
-          .catch((e) => console.error('[platforms] could not invalidate availability:', e.message));
-        res.json({ success: true });
-      }
-    );
+      );
+    });
   });
 
   // ── Title details (cast, crew, etc.) ─────────────────────────────────────

@@ -7,6 +7,7 @@
 //
 
 import SwiftUI
+import WidgetKit
 import PhotosUI
 import UIKit
 
@@ -238,6 +239,8 @@ struct ServicesTabView: View {
             ]
             let _: GenericResponse = try await APIService.shared.put("/platforms", body: body, token: app.token)
             savedMsg = "Saved ✓"
+            // The widgets list what is on these services: redraw them now.
+            WidgetCenter.shared.reloadAllTimelines()
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { savedMsg = "" }
         } catch { savedMsg = "Save failed" }
         isSaving = false

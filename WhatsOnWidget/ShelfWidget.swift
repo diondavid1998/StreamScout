@@ -114,6 +114,8 @@ struct ShelfEntry: TimelineEntry {
     /// When the list was last fetched, which an offline redraw can be well before `date`.
     var updated: Date
     var posters: [String: UIImage] = [:]
+    /// Drawn from the saved list because the server could not be reached.
+    var isStale = false
 
     static let sample = ShelfEntry(
         date: .now,
@@ -175,7 +177,11 @@ struct ShelfProvider: AppIntentTimelineProvider {
         let entry = await load(configuration, family: context.family)
         let next: Date
         if case .offline = entry.content {
-            next = entry.date.addingTimeInterval(30 * 60)
+            next = entry.date.addingTimeInterval(10 * 60)
+        } else if entry.isStale {
+            // Often the server still finishing a lookup the last request
+            // started, so the next try usually succeeds.
+            next = entry.date.addingTimeInterval(10 * 60)
         } else {
             // The daily shuffle turns over at midnight; otherwise every few
             // hours, since the app also asks for a redraw when it is put away.
@@ -193,6 +199,7 @@ struct ShelfProvider: AppIntentTimelineProvider {
 
         var titles: [TonightTitle]
         var updated = now
+        var isStale = false
         do {
             guard let token = try AppSession.token() else { throw TonightError.signedOut }
             titles = try await TonightAPI.shelf(options, token: token)
@@ -207,11 +214,12 @@ struct ShelfProvider: AppIntentTimelineProvider {
             }
             titles = saved.titles
             updated = saved.at
+            isStale = true
         }
 
         let arranged = Shelf.arrange(titles, options, day: Tonight.dayNumber(now))
         guard !arranged.isEmpty else {
-            return ShelfEntry(date: now, options: options, content: .empty, updated: updated)
+            return ShelfEntry(date: now, options: options, content: .empty, updated: updated, isStale: isStale)
         }
         let shown = Array(arranged.prefix(family.shelfCount))
 
@@ -230,7 +238,7 @@ struct ShelfProvider: AppIntentTimelineProvider {
         }
         return ShelfEntry(
             date: now, options: options, content: .titles(shown, total: arranged.count),
-            updated: updated, posters: posters
+            updated: updated, posters: posters, isStale: isStale
         )
     }
 }

@@ -48,6 +48,8 @@ struct TonightEntry: TimelineEntry {
     /// The large widget's list: which page is showing, out of how many.
     var page = 0
     var pageCount = 1
+    /// Drawn from the last list because the server could not be reached.
+    var isStale = false
 
     static let sample = TonightEntry(
         date: .now,
@@ -84,7 +86,9 @@ struct TonightProvider: AppIntentTimelineProvider {
     /// Midnight brings a new pick; six hours is often enough before that, since
     /// the app asks for a redraw itself whenever it is put away.
     private func nextRefresh(after entry: TonightEntry) -> Date {
-        if case .offline = entry.content { return entry.date.addingTimeInterval(30 * 60) }
+        if case .offline = entry.content { return entry.date.addingTimeInterval(10 * 60) }
+        // The last list is showing, so try for a fresh one soon.
+        if entry.isStale { return entry.date.addingTimeInterval(10 * 60) }
         let midnight = Calendar.current.nextDate(
             after: entry.date, matching: DateComponents(hour: 0, minute: 1), matchingPolicy: .nextTime
         ) ?? .distantFuture
@@ -118,7 +122,8 @@ struct TonightProvider: AppIntentTimelineProvider {
             date: now, source: source, content: .pick(current, next: next),
             remaining: state.remaining,
             page: state.page(perPage: perPage),
-            pageCount: state.pageCount(perPage: perPage)
+            pageCount: state.pageCount(perPage: perPage),
+            isStale: failed
         )
     }
 }
