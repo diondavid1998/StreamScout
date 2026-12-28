@@ -122,7 +122,15 @@ function normalizeSlate(input = {}) {
     mediaType: pickEnum(input.mediaType, ['all', 'movie', 'tv'], 'all'),
     // { source, value } or null. Set from the slate only; Ask leaves it alone.
     minRating: normalizeRatingFilter(input.minRating),
+    // Released in this year or later, or null for any year.
+    yearMin: normalizeYear(input.yearMin),
   };
+}
+
+/** A four-digit year the catalog could hold, or null. */
+function normalizeYear(value) {
+  const year = typeof value === 'number' ? value : parseInt(value, 10);
+  return Number.isInteger(year) && year >= 1870 && year <= 2100 ? year : null;
 }
 
 function crowdRating(item) {
@@ -243,6 +251,7 @@ async function rankCandidates(db, userId, { scopeKey, platforms, slate, hideWatc
     runtimeMin: band?.min ?? null,
     runtimeMax: band?.max ?? null,
     minRating: slate.minRating,
+    yearMin: slate.yearMin,
     excludeWatchedForUserId: hideWatched ? userId : null,
   });
 

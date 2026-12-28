@@ -270,6 +270,22 @@ final class WhatsOnTests: XCTestCase {
         XCTAssertEqual(ids(.all, .epic), ["epic"])
     }
 
+    func testReleasedFromKeepsThatYearAndEverythingAfter() {
+        var titles = [
+            shelfTitle("old", "Old", released: "2009-03-01"),
+            shelfTitle("edge", "Edge", released: "2015-12-31"),
+            shelfTitle("new", "New"),
+            shelfTitle("unknown", "Unknown"),
+        ]
+        titles[2].year = 2023
+        let options = ShelfOptions(sort: .popular, yearFrom: 2015)
+        XCTAssertEqual(Shelf.arrange(titles, options, day: 0).map(\.itemId), ["edge", "new"],
+                       "the year itself counts; an unknown year is left out")
+        XCTAssertEqual(Shelf.arrange(titles, ShelfOptions(sort: .popular), day: 0).count, 4)
+        XCTAssertEqual(options.label, "Popular now · 2015+")
+        XCTAssertNotEqual(options.cacheKey, ShelfOptions(sort: .popular).cacheKey)
+    }
+
     func testEachShelfSettingHasItsOwnSavedList() {
         let keys = Set(ShelfSort.allCases.map { ShelfOptions(sort: $0).cacheKey })
         XCTAssertEqual(keys.count, ShelfSort.allCases.count)
