@@ -20,7 +20,7 @@ enum AppSession {
     /// The app files the token under its bundle identifier, which is this
     /// extension's with the last part taken off.
     private static var service: String {
-        let own = Bundle.main.bundleIdentifier ?? "com.diondavid.streamscout.TonightWidget"
+        let own = Bundle.main.bundleIdentifier ?? "com.diondavid.streamscout.WhatsOnWidget"
         return own.split(separator: ".").dropLast().joined(separator: ".")
     }
 

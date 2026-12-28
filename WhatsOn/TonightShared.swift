@@ -16,6 +16,8 @@ enum Backend {
 
 enum TonightWidgetKind {
     static let tonight = "TonightWidget"
+    /// Rows per page in the large widget's list under the pick.
+    static let listPageSize = 4
 }
 
 /// One title the widget can show, as it keeps it and hands it to the app.
@@ -117,6 +119,9 @@ struct TonightState: Codable, Equatable {
     /// When a button last changed this. The reload that follows a tap only needs
     /// to redraw, not to ask the server again.
     var tappedAt: Date?
+    /// Which page of the list under the pick the large widget shows. Optional so
+    /// a state saved before the list had pages still reads back.
+    var listPage: Int?
 
     var current: TonightTitle? {
         titles.first { $0.itemId == currentId } ?? titles.first
@@ -128,11 +133,35 @@ struct TonightState: Codable, Equatable {
         return (titles[(index + 1)...] + titles[..<index]).filter { !passed.contains($0.itemId) }
     }
 
+    /// Titles still to choose from: the one on show and everything after it.
+    var remaining: Int { (current == nil ? 0 : 1) + upNext.count }
+
+    /// Pages in the list under the pick; always at least one.
+    func pageCount(perPage: Int) -> Int {
+        max(1, (upNext.count + perPage - 1) / max(perPage, 1))
+    }
+
+    /// The page on show, kept in range however the list has shrunk since.
+    func page(perPage: Int) -> Int {
+        min(max(listPage ?? 0, 0), pageCount(perPage: perPage) - 1)
+    }
+
+    /// That page's titles. Never includes the title on show.
+    func rows(perPage: Int) -> [TonightTitle] {
+        Array(upNext.dropFirst(page(perPage: perPage) * perPage).prefix(perPage))
+    }
+
+    /// The ‹ › arrows. Stops at either end rather than wrapping.
+    mutating func turnPage(_ delta: Int, perPage: Int) {
+        listPage = min(max(page(perPage: perPage) + delta, 0), pageCount(perPage: perPage) - 1)
+    }
+
     mutating func begin(day today: Int) {
         guard day != today else { return }
         day = today
         passed = []
         currentId = opening
+        listPage = 0
     }
 
     /// A fresh list. The title on show stays if it is still in there, so a
@@ -150,6 +179,8 @@ struct TonightState: Codable, Equatable {
         passed = Array((passed + [current.itemId]).suffix(200))
         guard let next else { return false }
         currentId = next.itemId
+        // A new pick reshuffles what follows it; start the list from the top.
+        listPage = 0
         return true
     }
 

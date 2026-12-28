@@ -156,6 +156,53 @@ final class WhatsOnTests: XCTestCase {
         XCTAssertNil(state.current)
     }
 
+    func testTheListUnderThePickNeverRepeatsIt() {
+        let state = tonight("a", "b", "c", "d", "e", day: 1)
+        XCTAssertEqual(state.current?.itemId, "b")
+        XCTAssertEqual(state.rows(perPage: 4).map(\.itemId), ["c", "d", "e", "a"])
+        XCTAssertEqual(state.remaining, 5, "the pick on show counts as one left")
+    }
+
+    func testTheListPagesStopAtEitherEnd() {
+        var state = tonight("a", "b", "c", "d", "e", "f", "g", "h", "i", "j", day: 0)
+        // Nine titles after the pick, four a page: three pages.
+        XCTAssertEqual(state.pageCount(perPage: 4), 3)
+        state.turnPage(-1, perPage: 4)
+        XCTAssertEqual(state.page(perPage: 4), 0)
+        state.turnPage(1, perPage: 4)
+        state.turnPage(1, perPage: 4)
+        state.turnPage(1, perPage: 4)
+        XCTAssertEqual(state.page(perPage: 4), 2)
+        XCTAssertEqual(state.rows(perPage: 4).map(\.itemId), ["j"])
+    }
+
+    func testANewPickStartsTheListFromTheTop() {
+        var state = tonight("a", "b", "c", "d", "e", "f", day: 0)
+        state.turnPage(1, perPage: 2)
+        XCTAssertEqual(state.page(perPage: 2), 1)
+        XCTAssertTrue(state.advance())
+        XCTAssertEqual(state.page(perPage: 2), 0)
+    }
+
+    func testAPageLeftPastTheEndAfterTheListShrinksIsPulledBack() {
+        var state = tonight("a", "b", "c", "d", "e", day: 0)
+        state.turnPage(1, perPage: 2)
+        state.turnPage(1, perPage: 2)
+        XCTAssertEqual(state.page(perPage: 2), 1)
+        _ = state.remove("d")
+        _ = state.remove("e")
+        // Two titles after the pick now: one page, and the saved page is clamped.
+        XCTAssertEqual(state.page(perPage: 2), 0)
+        XCTAssertEqual(state.rows(perPage: 2).map(\.itemId), ["b", "c"])
+    }
+
+    func testAStateSavedBeforePagesExistedStillReadsBack() throws {
+        let old = #"{"day":3,"titles":[{"itemId":"a","title":"A"}],"currentId":"a","passed":[]}"#
+        let state = try JSONDecoder().decode(TonightState.self, from: Data(old.utf8))
+        XCTAssertEqual(state.current?.itemId, "a")
+        XCTAssertEqual(state.page(perPage: 4), 0)
+    }
+
     // MARK: - Letterboxd export reading
 
     /// The rows an import could not resolve, as the summary lists them.
