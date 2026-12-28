@@ -76,6 +76,17 @@ describe('Tonight', () => {
     expect(titles(res).sort()).toEqual(['Cartoon Quest', 'Office Hours', 'Short Sharp']);
   });
 
+  test('released from a year keeps that year and everything after it', async () => {
+    await run(db, `UPDATE catalog_cache_entries SET year = '2024' WHERE tmdb_id = 4`);
+    await run(db, `UPDATE catalog_cache_entries SET year = '2021' WHERE tmdb_id = 5`);
+    const res = await slate({ yearMin: 2021 });
+    expect(titles(res).sort()).toEqual(['Long War', 'Quiet Gem']);
+    expect(res.body.slate.yearMin).toBe(2021);
+    // Text from a form reads the same; nonsense is no filter.
+    expect(titles(await slate({ yearMin: '2024' }))).toEqual(['Long War']);
+    expect((await slate({ yearMin: 'soon' })).body.slate.yearMin).toBeNull();
+  });
+
   test('running time: epic keeps only the long ones', async () => {
     expect(titles(await slate({ runtime: 'epic' }))).toEqual(['Long War']);
   });
@@ -135,7 +146,7 @@ describe('Tonight', () => {
   test('ignores values it does not recognise rather than failing', async () => {
     const res = await slate({ runtime: 'forever', crew: 'aliens', genres: ['Nope'], tone: 7 });
     expect(res.status).toBe(200);
-    expect(res.body.slate).toEqual({ genres: [], runtime: 'any', crew: 'any', tone: 'any', scale: 'any', mediaType: 'all', minRating: null });
+    expect(res.body.slate).toEqual({ genres: [], runtime: 'any', crew: 'any', tone: 'any', scale: 'any', mediaType: 'all', minRating: null, yearMin: null });
   });
 
   test('hidden gems are well rated and little seen', async () => {

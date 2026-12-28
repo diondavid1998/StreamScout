@@ -74,11 +74,16 @@ struct ShelfConfiguration: WidgetConfigurationIntent {
     @Parameter(title: "Length", default: .any)
     var length: ShelfLengthOption
 
+    /// A year, and everything released after it. Empty for any year.
+    @Parameter(title: "Released from")
+    var yearFrom: Int?
+
     @Parameter(title: "Show posters", default: true)
     var showPosters: Bool
 
     var options: ShelfOptions {
-        ShelfOptions(forYou: source == .forYou, sort: sort.value, kind: kind.value, length: length.value)
+        ShelfOptions(forYou: source == .forYou, sort: sort.value, kind: kind.value, length: length.value,
+                     yearFrom: yearFrom.flatMap { (1900...2100).contains($0) ? $0 : nil })
     }
 }
 
@@ -245,6 +250,7 @@ extension TonightAPI {
     static func shelf(_ options: ShelfOptions, token: String) async throws -> [TonightTitle] {
         if options.forYou {
             var slate: [String: Any] = ["mediaType": options.kind.mediaType ?? "all"]
+            if let yearFrom = options.yearFrom { slate["yearMin"] = yearFrom }
             // Tonight's own bands, where one matches the setting exactly.
             switch options.length {
             case .under90: slate["runtime"] = "short"
@@ -260,6 +266,7 @@ extension TonightAPI {
         if let mediaType = options.kind.mediaType { query["mediaType"] = mediaType }
         if let minimum = options.length.minimum { query["runtimeMin"] = String(minimum) }
         if let maximum = options.length.maximum { query["runtimeMax"] = String(maximum) }
+        if let yearFrom = options.yearFrom { query["yearMin"] = String(yearFrom) }
         return try await catalog(query: query, token: token)
     }
 }
@@ -358,7 +365,7 @@ struct ShelfWidgetView: View {
         HStack {
             Text(text).font(.system(size: family == .systemLarge ? 14 : 12, weight: .bold)).lineLimit(1)
             Spacer(minLength: 6)
-            Text(entry.options.sort.label)
+            Text(entry.options.label)
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(Color.shelfPink)
                 .padding(.horizontal, 8)

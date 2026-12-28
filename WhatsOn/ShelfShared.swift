@@ -87,10 +87,24 @@ struct ShelfOptions: Codable, Hashable {
     var sort: ShelfSort = .dailyShuffle
     var kind: ShelfKind = .all
     var length: ShelfLength = .any
+    /// Released in this year or later; nil for any year.
+    var yearFrom: Int?
 
     /// One saved list per combination, so two shelves never share a cache.
     var cacheKey: String {
-        "shelf_\(forYou ? "forYou" : "watchlist")_\(sort.rawValue)_\(kind.rawValue)_\(length.rawValue)"
+        "shelf_\(forYou ? "forYou" : "watchlist")_\(sort.rawValue)_\(kind.rawValue)_\(length.rawValue)_\(yearFrom.map(String.init) ?? "any")"
+    }
+
+    /// The label on the widget: the sort, and the year when there is one.
+    var label: String {
+        yearFrom.map { "\(sort.label) · \($0)+" } ?? sort.label
+    }
+
+    func allows(year title: TonightTitle) -> Bool {
+        guard let yearFrom else { return true }
+        // As the server reads it: a title with no known year is left out.
+        guard let year = title.year ?? title.releaseDate.flatMap({ Int($0.prefix(4)) }) else { return false }
+        return year >= yearFrom
     }
 }
 
@@ -113,7 +127,9 @@ enum Shelf {
     /// the same settings. Ties keep the order they came in.
     static func arrange(_ titles: [TonightTitle], _ options: ShelfOptions, day: Int) -> [TonightTitle] {
         let kept = titles.filter { title in
-            (options.kind.mediaType.map { $0 == title.mediaType } ?? true) && options.length.allows(title.runtime)
+            (options.kind.mediaType.map { $0 == title.mediaType } ?? true)
+                && options.length.allows(title.runtime)
+                && options.allows(year: title)
         }
         func ordered(_ before: (TonightTitle, TonightTitle) -> Bool?) -> [TonightTitle] {
             kept.enumerated().sorted { a, b in
