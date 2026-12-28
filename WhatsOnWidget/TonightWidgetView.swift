@@ -38,6 +38,12 @@ private extension TonightTitle {
     }
 
     var service: String? { availableOn.first.map { "On \($0)" } }
+
+    /// "Tonight's movie, 2019" — the line under the pick's name.
+    var tonightLine: String {
+        let noun = mediaType == "tv" ? "show" : "movie"
+        return year.map { "Tonight's \(noun), \($0)" } ?? "Tonight's \(noun)"
+    }
 }
 
 struct TonightWidgetView: View {
@@ -56,8 +62,8 @@ struct TonightWidgetView: View {
         case let .pick(title, next):
             Group {
                 switch family {
-                case .systemLarge: LargePick(title: title, source: entry.source, next: next, posters: entry.posters)
-                case .systemMedium: WidePick(title: title, source: entry.source, poster: entry.posters[title.itemId])
+                case .systemLarge: LargePick(entry: entry, title: title, next: next)
+                case .systemMedium: WidePick(title: title, source: entry.source)
                 default: SmallPick(title: title, source: entry.source)
                 }
             }
@@ -77,28 +83,46 @@ struct TonightWidgetView: View {
 
 // MARK: - Sizes
 
+/// The pick's name in large type, "Tonight's movie, 2019" under it, and where
+/// it streams — the same block at every size, scaled to fit.
+private struct PickHeading: View {
+    let title: TonightTitle
+    var titleSize: CGFloat = 26
+    var showsService = true
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title.title)
+                .font(.rounded(titleSize, .bold))
+                .lineLimit(2)
+                .minimumScaleFactor(0.6)
+                .invalidatableContent()
+            Text(title.tonightLine)
+                .font(.rounded(titleSize * 0.58))
+                .foregroundStyle(Color.creamDim)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .invalidatableContent()
+            if showsService, let service = title.service {
+                Text(service)
+                    .font(.rounded(titleSize * 0.5, .semibold))
+                    .foregroundStyle(Color.lampGold)
+                    .lineLimit(1)
+                    .invalidatableContent()
+            }
+        }
+    }
+}
+
 private struct SmallPick: View {
     let title: TonightTitle
     let source: TonightSource
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
-                SparkPlay().frame(width: 18, height: 18)
-                Text(source == .watchlist ? "Watchlist" : "Tonight").font(.rounded(15)).foregroundStyle(Color.creamDim)
-            }
-            Text(title.title)
-                .font(.rounded(18, .bold))
-                .lineLimit(2)
-                .minimumScaleFactor(0.75)
+            SparkPlay().frame(width: 26, height: 26)
+            PickHeading(title: title, titleSize: 19, showsService: false)
                 .padding(.top, 6)
-                .invalidatableContent()
-            Text(title.service ?? title.meta)
-                .font(.rounded(13))
-                .foregroundStyle(Color.creamDim)
-                .lineLimit(1)
-                .padding(.top, 3)
-                .invalidatableContent()
             Spacer(minLength: 4)
             PickButtons(title: title, source: source, label: "Another")
         }
@@ -109,33 +133,15 @@ private struct SmallPick: View {
 private struct WidePick: View {
     let title: TonightTitle
     let source: TonightSource
-    let poster: UIImage?
 
     var body: some View {
-        HStack(spacing: 14) {
-            Poster(image: poster, title: title.title, radius: 10)
+        HStack(spacing: 16) {
+            SparkPlay()
+                .aspectRatio(616 / 628, contentMode: .fit)
+                .frame(maxWidth: 86)
             VStack(alignment: .leading, spacing: 0) {
-                Text(title.title)
-                    .font(.rounded(20, .bold))
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.75)
-                    .invalidatableContent()
-                Text(title.meta)
-                    .font(.rounded(13))
-                    .foregroundStyle(Color.creamDim)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                    .padding(.top, 3)
-                    .invalidatableContent()
-                if let service = title.service {
-                    Text(service)
-                        .font(.rounded(13, .semibold))
-                        .foregroundStyle(Color.lampGold)
-                        .lineLimit(1)
-                        .padding(.top, 2)
-                        .invalidatableContent()
-                }
-                Spacer(minLength: 4)
+                PickHeading(title: title, titleSize: 22)
+                Spacer(minLength: 6)
                 PickButtons(title: title, source: source, label: "Pick another")
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
@@ -144,45 +150,72 @@ private struct WidePick: View {
 }
 
 private struct LargePick: View {
+    let entry: TonightEntry
     let title: TonightTitle
-    let source: TonightSource
     let next: [TonightTitle]
-    let posters: [String: UIImage]
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            WidePick(title: title, source: source, poster: posters[title.itemId])
-                .frame(height: 124)
-            if let why = title.why.first {
-                Text(why)
-                    .font(.rounded(13))
-                    .foregroundStyle(Color.creamDim)
-                    .lineLimit(1)
-                    .padding(.top, 8)
-                    .invalidatableContent()
+            HStack(alignment: .center, spacing: 18) {
+                SparkPlay()
+                    .aspectRatio(616 / 628, contentMode: .fit)
+                    .frame(width: 96)
+                VStack(alignment: .leading, spacing: 10) {
+                    PickHeading(title: title, titleSize: 28)
+                    PickButtons(title: title, source: entry.source, label: "Pick another")
+                }
             }
-            Spacer(minLength: 8)
-            if !next.isEmpty {
-                Text(source == .watchlist ? "Also on your watchlist" : "Up next").font(.rounded(15, .semibold))
-                ForEach(next) { row($0).padding(.top, 7) }
+            .frame(height: 132)
+
+            if entry.remaining > 1 {
+                HStack {
+                    Text("\(entry.remaining) titles left")
+                        .font(.rounded(17, .semibold))
+                        .invalidatableContent()
+                    Spacer(minLength: 8)
+                    if entry.pageCount > 1 {
+                        PageArrow(systemName: "chevron.left", source: entry.source, delta: -1,
+                                  enabled: entry.page > 0, label: "Previous titles")
+                        PageArrow(systemName: "chevron.right", source: entry.source, delta: 1,
+                                  enabled: entry.page < entry.pageCount - 1, label: "More titles")
+                    }
+                }
+                .padding(.top, 14)
+                ForEach(next) { row($0).padding(.top, 9) }
             }
+            Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     @ViewBuilder private func row(_ item: TonightTitle) -> some View {
-        let label = HStack(spacing: 12) {
-            Poster(image: posters[item.itemId], title: item.title, radius: 5)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(item.title).font(.rounded(15, .semibold)).lineLimit(1)
-                Text(item.meta).font(.rounded(13)).foregroundStyle(Color.creamDim).lineLimit(1)
+        HStack(spacing: 12) {
+            Group {
+                if let link = item.deepLink {
+                    Link(destination: link) { rowText(item) }
+                } else {
+                    rowText(item)
+                }
             }
-            Spacer(minLength: 0)
+            WatchedCircle(title: item, source: entry.source, size: 24)
         }
-        .frame(height: 36)
-        .contentShape(Rectangle())
+        .frame(height: 30)
+    }
 
-        if let link = item.deepLink { Link(destination: link) { label } } else { label }
+    private func rowText(_ item: TonightTitle) -> some View {
+        HStack {
+            Text(item.title)
+                .font(.rounded(16, .semibold))
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            if let year = item.year {
+                Text(String(year))
+                    .font(.rounded(15))
+                    .foregroundStyle(Color.creamDim)
+            }
+        }
+        .contentShape(Rectangle())
+        .invalidatableContent()
     }
 }
 
@@ -209,7 +242,7 @@ private struct PickButtons: View {
     let label: String
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
             Button(intent: AnotherPickIntent(source: source)) {
                 Text(label)
                     .font(.rounded(15, .semibold))
@@ -220,46 +253,50 @@ private struct PickButtons: View {
                     .frame(height: 34)
                     .background(Color.lampGold, in: Capsule())
             }
-            Button(intent: MarkWatchedIntent(itemId: title.itemId, source: source)) {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 15, weight: .bold))
-                    .foregroundStyle(Color.cream)
-                    .frame(width: 34, height: 34)
-                    .background(Color.cream.opacity(0.16), in: Circle())
-            }
-            .accessibilityLabel("Mark \(title.title) as watched")
+            .buttonStyle(.plain)
+            WatchedCircle(title: title, source: source, size: 28)
         }
-        .buttonStyle(.plain)
     }
 }
 
-/// The poster, or the app's mark where there is none.
-private struct Poster: View {
-    let image: UIImage?
-    let title: String
-    let radius: CGFloat
+/// An empty circle that marks a title watched; the title then leaves the list.
+private struct WatchedCircle: View {
+    let title: TonightTitle
+    let source: TonightSource
+    let size: CGFloat
 
     var body: some View {
-        Color.cream.opacity(0.1)
-            .aspectRatio(2 / 3, contentMode: .fit)
-            .overlay {
-                if let image {
-                    Image(uiImage: image)
-                        .resizable()
-                        // Keeps its own colors on a tinted Home Screen.
-                        .widgetAccentedRenderingMode(.fullColor)
-                        .scaledToFill()
-                } else {
-                    GeometryReader { box in
-                        SparkPlay()
-                            .frame(width: box.size.width * 0.5, height: box.size.width * 0.5)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-            .accessibilityLabel("Poster for \(title)")
-            .accessibilityHidden(image == nil)
+        Button(intent: MarkWatchedIntent(itemId: title.itemId, source: source)) {
+            Circle()
+                .strokeBorder(Color.cream, lineWidth: 2)
+                .frame(width: size, height: size)
+                .frame(width: max(size, 34), height: max(size, 34))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Mark \(title.title) as watched")
+    }
+}
+
+/// ‹ or › over the list. At either end it stays visible but dim, and a tap
+/// there changes nothing.
+private struct PageArrow: View {
+    let systemName: String
+    let source: TonightSource
+    let delta: Int
+    let enabled: Bool
+    let label: String
+
+    var body: some View {
+        Button(intent: TurnListPageIntent(source: source, delta: delta)) {
+            Image(systemName: systemName)
+                .font(.system(size: 17, weight: .medium))
+                .foregroundStyle(enabled ? Color.cream : Color.creamDim.opacity(0.4))
+                .frame(width: 34, height: 30)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
 }
 

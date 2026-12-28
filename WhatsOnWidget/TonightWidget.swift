@@ -40,9 +40,11 @@ struct TonightEntry: TimelineEntry {
     let date: Date
     let source: TonightSource
     let content: Content
-    /// By item id. Loaded ahead of the draw, because a widget cannot load
-    /// anything while it is drawing.
-    var posters: [String: UIImage] = [:]
+    /// Titles still to choose from, the one on show included.
+    var remaining = 0
+    /// The large widget's list: which page is showing, out of how many.
+    var page = 0
+    var pageCount = 1
 
     static let sample = TonightEntry(
         date: .now,
@@ -54,8 +56,12 @@ struct TonightEntry: TimelineEntry {
                 TonightTitle(itemId: "movie-949", title: "Heat", year: 1995, mediaType: "movie", runtime: 170),
                 TonightTitle(itemId: "tv-1438", title: "The Wire", year: 2002, mediaType: "tv", runtime: 59),
                 TonightTitle(itemId: "movie-843", title: "In the Mood for Love", year: 2000, mediaType: "movie", runtime: 99),
+                TonightTitle(itemId: "movie-496243", title: "Parasite", year: 2019, mediaType: "movie", runtime: 132),
             ]
-        )
+        ),
+        remaining: 22,
+        page: 0,
+        pageCount: 6
     )
 }
 
@@ -102,14 +108,14 @@ struct TonightProvider: AppIntentTimelineProvider {
         guard let current = state.current else {
             return TonightEntry(date: now, source: source, content: failed ? .offline : .noPicks)
         }
-        let next = family == .systemLarge ? Array(state.upNext.prefix(3)) : []
-        var posters: [String: UIImage] = [:]
-        if family != .systemSmall {
-            posters[current.itemId] = await TonightAPI.poster(current.posterUrl, width: 342).flatMap(UIImage.init(data:))
-            for title in next {
-                posters[title.itemId] = await TonightAPI.poster(title.posterUrl, width: 92).flatMap(UIImage.init(data:))
-            }
-        }
-        return TonightEntry(date: now, source: source, content: .pick(current, next: next), posters: posters)
+        let perPage = TonightWidgetKind.listPageSize
+        // Only the large size has room for the list; it never repeats the pick.
+        let next = family == .systemLarge ? state.rows(perPage: perPage) : []
+        return TonightEntry(
+            date: now, source: source, content: .pick(current, next: next),
+            remaining: state.remaining,
+            page: state.page(perPage: perPage),
+            pageCount: state.pageCount(perPage: perPage)
+        )
     }
 }

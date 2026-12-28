@@ -48,6 +48,33 @@ struct AnotherPickIntent: AppIntent {
     }
 }
 
+/// The ‹ › arrows over the large widget's list.
+struct TurnListPageIntent: AppIntent {
+    static let title: LocalizedStringResource = "Turn the list's page"
+    static let isDiscoverable = false
+
+    @Parameter(title: "List")
+    var source: TonightSource
+
+    @Parameter(title: "Direction")
+    var delta: Int
+
+    init() {}
+    init(source: TonightSource, delta: Int) {
+        self.source = source
+        self.delta = delta
+    }
+
+    func perform() async throws -> some IntentResult {
+        var state = TonightMemory.load(source)
+        state.turnPage(delta, perPage: TonightWidgetKind.listPageSize)
+        // A redraw, not a new list from the server.
+        state.tappedAt = Date.now
+        TonightMemory.save(state, source)
+        return .result()
+    }
+}
+
 struct MarkWatchedIntent: AppIntent {
     static let title: LocalizedStringResource = "Mark as watched"
     static let isDiscoverable = false
