@@ -11,7 +11,10 @@ import WidgetKit
 
 @main
 struct WhatsOnWidgets: WidgetBundle {
-    var body: some Widget { TonightWidget() }
+    var body: some Widget {
+        TonightWidget()
+        ShelfWidget()
+    }
 }
 
 struct TonightWidget: Widget {

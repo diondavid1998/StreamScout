@@ -35,6 +35,9 @@
 		8A852F1F2F85DB4C0063D17E /* WhatsOnUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A852F1E2F85DB4C0063D17E /* WhatsOnUITests.swift */; };
 		8A852F212F85DB4C0063D17E /* WhatsOnUITestsLaunchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8A852F202F85DB4C0063D17E /* WhatsOnUITestsLaunchTests.swift */; };
 		D7A600000000000000000020 /* TonightShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7A600000000000000000001 /* TonightShared.swift */; };
+		E8B700000000000000000011 /* ShelfShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8B700000000000000000001 /* ShelfShared.swift */; };
+		E8B700000000000000000012 /* ShelfShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8B700000000000000000001 /* ShelfShared.swift */; };
+		E8B700000000000000000013 /* ShelfWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8B700000000000000000002 /* ShelfWidget.swift */; };
 		D7A600000000000000000021 /* TonightShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7A600000000000000000001 /* TonightShared.swift */; };
 		D7A600000000000000000030 /* TonightWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7A600000000000000000010 /* TonightWidget.swift */; };
 		D7A600000000000000000031 /* TonightWidgetView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D7A600000000000000000011 /* TonightWidgetView.swift */; };
@@ -114,6 +117,8 @@
 		8A852F612F85DB4A0063D17E /* APIModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = APIModels.swift; sourceTree = "<group>"; };
 		AA852F002F85DB4C0063D17E /* WhatsOn.icon */ = {isa = PBXFileReference; lastKnownFileType = folder; path = WhatsOn.icon; sourceTree = "<group>"; };
 		D7A600000000000000000001 /* TonightShared.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TonightShared.swift; sourceTree = "<group>"; };
+		E8B700000000000000000001 /* ShelfShared.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShelfShared.swift; sourceTree = "<group>"; };
+		E8B700000000000000000002 /* ShelfWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShelfWidget.swift; sourceTree = "<group>"; };
 		D7A600000000000000000010 /* TonightWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TonightWidget.swift; sourceTree = "<group>"; };
 		D7A600000000000000000011 /* TonightWidgetView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TonightWidgetView.swift; sourceTree = "<group>"; };
 		D7A600000000000000000012 /* TonightStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TonightStore.swift; sourceTree = "<group>"; };
@@ -196,6 +201,7 @@
 				C1A500000000000000000D21 /* MyListView.swift */,
 				C1A500000000000000000D22 /* TonightView.swift */,
 				D7A600000000000000000001 /* TonightShared.swift */,
+				E8B700000000000000000001 /* ShelfShared.swift */,
 				C1A500000000000000000D0A /* DetailSheet.swift */,
 				C1A500000000000000000D0B /* SettingsView.swift */,
 				C1A500000000000000000D0C /* ViewHelpers.swift */,
@@ -242,6 +248,7 @@
 				D7A600000000000000000011 /* TonightWidgetView.swift */,
 				D7A600000000000000000012 /* TonightStore.swift */,
 				D7A600000000000000000013 /* TonightIntents.swift */,
+				E8B700000000000000000002 /* ShelfWidget.swift */,
 				D7A60000000000000000000A /* Info.plist */,
 				D7A600000000000000000009 /* WhatsOnWidget.entitlements */,
 			);
@@ -425,6 +432,7 @@
 				C1A500000000000000000E21 /* MyListView.swift in Sources */,
 				C1A500000000000000000E22 /* TonightView.swift in Sources */,
 				D7A600000000000000000020 /* TonightShared.swift in Sources */,
+				E8B700000000000000000011 /* ShelfShared.swift in Sources */,
 				C1A500000000000000000E0A /* DetailSheet.swift in Sources */,
 				C1A500000000000000000E0B /* SettingsView.swift in Sources */,
 				C1A500000000000000000E0C /* ViewHelpers.swift in Sources */,
@@ -456,6 +464,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				D7A600000000000000000021 /* TonightShared.swift in Sources */,
+				E8B700000000000000000012 /* ShelfShared.swift in Sources */,
+				E8B700000000000000000013 /* ShelfWidget.swift in Sources */,
 				D7A600000000000000000030 /* TonightWidget.swift in Sources */,
 				D7A600000000000000000031 /* TonightWidgetView.swift in Sources */,
 				D7A600000000000000000032 /* TonightStore.swift in Sources */,

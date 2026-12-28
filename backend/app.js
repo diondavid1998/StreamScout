@@ -280,6 +280,14 @@ function compareWatchlistItems(sortBy) {
       });
     case 'recently_added':
       return then((a, b) => String(b.addedAt || '').localeCompare(String(a.addedAt || '')));
+    case 'runtime':
+      // Shortest first; unknown lengths last, as in the SQL sort.
+      return then((a, b) => {
+        const left = a.runtime > 0 ? a.runtime : Infinity;
+        const right = b.runtime > 0 ? b.runtime : Infinity;
+        if (left === right) return byPopularity(a, b);
+        return left < right ? -1 : 1;
+      });
     case 'tmdb':
       return then(byRating('tmdb'));
     case 'imdb':
@@ -2004,6 +2012,14 @@ function createApp(db, { disableRateLimit = false, rateLimitMax = null } = {}) {
         }
         if (ratingFilter) {
           items = items.filter((item) => meetsRatingFilter(item, ratingFilter));
+        }
+        // Running time, as the catalog reads it: a title whose length is not
+        // known is left out of a length-filtered list.
+        if (runtimeMin) {
+          items = items.filter((item) => item.runtime > 0 && item.runtime >= runtimeMin);
+        }
+        if (runtimeMax) {
+          items = items.filter((item) => item.runtime > 0 && item.runtime <= runtimeMax);
         }
         if (hideWatched && watchedIds.size) {
           items = items.filter((item) => !watchedIds.has(item.id));

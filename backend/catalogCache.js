@@ -420,6 +420,13 @@ async function ensureCatalogTables(db) {
     await run(db, `ALTER TABLE watchlist_streaming_cache ADD COLUMN purchase_on_json TEXT DEFAULT '[]'`);
   } catch { /* column already exists */ }
 
+  // Migrate: runtime in minutes, from the detail request the lookup already
+  // makes. A row saved before this has none until its next lookup; the
+  // catalog's runtime for the same title stands in meanwhile.
+  try {
+    await run(db, `ALTER TABLE watchlist_streaming_cache ADD COLUMN runtime INTEGER`);
+  } catch { /* column already exists */ }
+
   // The durable per-title cache and the Currently Watching list. Created here
   // so every bootstrap path — production, tests — gets them from one place.
   await ensureTitleCacheTables(db);
@@ -1240,6 +1247,9 @@ function buildSortExpression(sortBy) {
       return `CASE WHEN release_date IS NULL OR release_date = '' THEN 1 ELSE 0 END ASC, release_date ASC, ${STABLE}`;
     case 'recently_added':
       return `first_seen_at DESC, updated_at DESC, ${STABLE}`;
+    case 'runtime':
+      // Shortest first; a title whose length is not known yet goes last.
+      return `CASE WHEN runtime > 0 THEN 0 ELSE 1 END ASC, runtime ASC, popularity DESC, ${STABLE}`;
     case 'tmdb':
       return `tmdb_rating DESC, popularity DESC, ${STABLE}`;
     case 'imdb':
@@ -1653,13 +1663,14 @@ async function refreshWatchlistAvailability(db, userId, entry, providerMap, regi
       JSON.stringify(available.keys),
       JSON.stringify(available.purchaseOffers || []),
       nowIso,
+      runtimeFromDetails(details),
     ];
     await run(db,
       `INSERT OR REPLACE INTO watchlist_streaming_cache
          (user_id, item_id, title, poster_url, overview, release_date, year,
           tmdb_rating, tmdb_vote_count, popularity, original_language, genres_json, imdb_id,
-          available_on_json, available_on_keys_json, purchase_on_json, checked_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          available_on_json, available_on_keys_json, purchase_on_json, checked_at, runtime)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       vals
     );
     return {
@@ -1668,7 +1679,7 @@ async function refreshWatchlistAvailability(db, userId, entry, providerMap, regi
       tmdb_vote_count: vals[8], popularity: vals[9], original_language: vals[10],
       genres_json: vals[11], imdb_id: vals[12],
       available_on_json: vals[13], available_on_keys_json: vals[14],
-      purchase_on_json: vals[15],
+      purchase_on_json: vals[15], runtime: vals[17],
     };
   } catch (e) {
     console.error(`[watchlist-streaming] Failed to fetch ${row.item_id}:`, e.message);
@@ -1795,6 +1806,7 @@ async function getWatchlistItemsWithAvailability(
       popularity: cached.popularity || null,
       originalLanguage: cached.original_language || null,
       genres: JSON.parse(cached.genres_json || '[]'),
+      runtime: cached.runtime > 0 ? cached.runtime : null,
       imdbId: cached.imdb_id || null,
       _imdbIdForRatings: cached.imdb_id || null,
       availableOn: JSON.parse(cached.available_on_json || '[]'),
@@ -1818,6 +1830,29 @@ async function getWatchlistItemsWithAvailability(
     for (const rr of ratingRows) {
       ratingsMap.set(rr.imdb_id, rr);
     }
+  }
+
+  // A row cached before runtimes were kept: borrow the catalog's, from any
+  // scope, since a title runs as long whichever services it is on.
+  const missingRuntime = result.filter((r) => !r.runtime && r.tmdbId);
+  if (missingRuntime.length > 0) {
+    const runtimes = new Map();
+    const keys = [...new Set(missingRuntime.map((r) => `${r.mediaType}-${r.tmdbId}`))];
+    for (let i = 0; i < keys.length; i += 200) {
+      const chunk = keys.slice(i, i + 200);
+      const where = chunk.map(() => '(media_type = ? AND tmdb_id = ?)').join(' OR ');
+      const params = chunk.flatMap((key) => {
+        const [type, id] = key.split('-');
+        return [type, parseInt(id, 10)];
+      });
+      const rows = await all(db,
+        `SELECT media_type, tmdb_id, MAX(runtime) AS runtime FROM catalog_cache_entries
+         WHERE runtime > 0 AND (${where}) GROUP BY media_type, tmdb_id`,
+        params
+      );
+      for (const r of rows) runtimes.set(`${r.media_type}-${r.tmdb_id}`, r.runtime);
+    }
+    for (const r of missingRuntime) r.runtime = runtimes.get(`${r.mediaType}-${r.tmdbId}`) || null;
   }
 
   return result.map(({ _imdbIdForRatings, ...item }) => {
