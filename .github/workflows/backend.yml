@@ -1,0 +1,44 @@
+name: Backend
+
+# The server's Jest suite (unit + integration, against an in-memory SQLite).
+# Until this existed, CI only built the iOS app and the backend tests ran only
+# when someone remembered to run them locally — which is how a commit with two
+# failing tests once reached a branch. No secrets: every test sets its own
+# placeholder keys and stubs the network.
+on:
+  push:
+    branches: [main, 'claude/**']
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: backend-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      # `npm ci`, not `npm install`: installs exactly what the lockfile says and
+      # fails if package.json and the lockfile disagree.
+      - name: Install
+        run: npm ci --no-audit --no-fund
+
+      - name: Test
+        run: npm test
+        env:
+          NODE_ENV: test
+          # Never a real key in CI: the AI tests use a fake client.
+          ANTHROPIC_API_KEY: ''
