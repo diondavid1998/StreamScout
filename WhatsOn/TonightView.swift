@@ -143,9 +143,9 @@ struct TonightView: View {
                     Button { Task { await runSlate(surprise: false) } } label: {
                         Text("Find picks")
                             .font(.subheadline.weight(.semibold))
-                            .foregroundColor(.mkText)
+                            .foregroundColor(.mkOnAccent)
                             .frame(maxWidth: .infinity, minHeight: 46)
-                            .background(Color.mkAccent, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .background(Color.mkAccentFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                     Button { Task { await runSlate(surprise: true) } } label: {
                         Label("Surprise me", systemImage: "dice")
@@ -182,10 +182,10 @@ struct TonightView: View {
                     } label: {
                         Text(isTurningOnAI ? "Turning on…" : "Turn on AI picks")
                             .font(.footnote.weight(.semibold))
-                            .foregroundColor(.mkText)
+                            .foregroundColor(.mkOnAccent)
                             .padding(.horizontal, 16)
                             .frame(minHeight: 36)
-                            .background(Color.mkAccent, in: Capsule())
+                            .background(Color.mkAccentFill, in: Capsule())
                     }
                     .buttonStyle(.plain)
                     .disabled(isTurningOnAI)

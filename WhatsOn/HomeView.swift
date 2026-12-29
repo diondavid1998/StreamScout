@@ -413,11 +413,11 @@ struct DesignChip: View {
     var body: some View {
         Text(label)
             .font(.caption.weight(.medium))
-            .foregroundColor(selected ? .mkText : .mkMuted)
+            .foregroundColor(selected ? .mkOnAccent : .mkMuted)
             .lineLimit(1)
             .padding(.horizontal, 18)
             .frame(minHeight: 32)
-            .background(selected ? Color.mkAccent : Color.mkElevated, in: Capsule())
+            .background(selected ? Color.mkAccentFill : Color.mkElevated, in: Capsule())
     }
 }
 

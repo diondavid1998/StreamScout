@@ -531,7 +531,7 @@ struct AnalyticsView: View {
                     .font(.footnote.weight(.semibold))
                     .foregroundColor(filters.isEmpty ? .mkText : .mkOnAccent)
                     .padding(.horizontal, 11).padding(.vertical, 6)
-                    .background(filters.isEmpty ? Color.mkSubtleFill : Color.mkAccent, in: Capsule())
+                    .background(filters.isEmpty ? Color.mkSubtleFill : Color.mkAccentFill, in: Capsule())
                 }
                 .buttonStyle(.plain)
             }
@@ -583,7 +583,7 @@ struct AnalyticsView: View {
                                 .foregroundColor(dimension == lens.id ? .mkOnAccent : .mkText.opacity(0.8))
                                 .padding(.horizontal, 13).padding(.vertical, 7)
                                 .background(
-                                    dimension == lens.id ? Color.mkAccent : Color.mkSubtleFill,
+                                    dimension == lens.id ? Color.mkAccentFill : Color.mkSubtleFill,
                                     in: Capsule()
                                 )
                         }
@@ -625,7 +625,7 @@ struct AnalyticsView: View {
                 }
                 .foregroundColor(sort == "films" ? .mkText : .mkOnAccent)
                 .padding(.horizontal, 12).padding(.vertical, 7)
-                .background(sort == "films" ? Color.mkSubtleFill : Color.mkAccent, in: Capsule())
+                .background(sort == "films" ? Color.mkSubtleFill : Color.mkAccentFill, in: Capsule())
             }
             .accessibilityLabel("Order by \(current.title)")
 
@@ -644,7 +644,7 @@ struct AnalyticsView: View {
                         .font(.subheadline.weight(.semibold))
                         .foregroundColor(minFilms == 1 ? .mkText : .mkOnAccent)
                         .padding(.horizontal, 12).padding(.vertical, 7)
-                        .background(minFilms == 1 ? Color.mkSubtleFill : Color.mkAccent, in: Capsule())
+                        .background(minFilms == 1 ? Color.mkSubtleFill : Color.mkAccentFill, in: Capsule())
                 }
                 .accessibilityLabel(minFilms == 1 ? "Any number of films" : "At least \(minFilms) films")
             }
@@ -1315,7 +1315,7 @@ struct AnalyticsView: View {
                         // it — and the width carries the target.
                         .frame(width: 44, height: 34)
                         .contentShape(Capsule())
-                        .background(mapStyle == style ? Color.mkAccent : Color.clear, in: Capsule())
+                        .background(mapStyle == style ? Color.mkAccentFill : Color.clear, in: Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(style.title)
@@ -1387,7 +1387,7 @@ struct AnalyticsView: View {
             .foregroundColor(selected ? .mkOnAccent : .mkText)
             .padding(.horizontal, 9).padding(.vertical, 5)
             .background(
-                selected ? Color.mkAccent
+                selected ? Color.mkAccentFill
                          : (emphasised ? Color.mkAccent.opacity(0.12) : Color.mkSubtleFill),
                 in: Capsule()
             )

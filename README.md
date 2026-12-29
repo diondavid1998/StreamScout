@@ -70,11 +70,11 @@ identifiers; leave them alone unless you are also updating the service they name
 | Layer | Tech |
 |---|---|
 | Runtime | Node.js + Express |
-| Database | SQLite (via `sqlite3`) |
+| Database | SQLite (Node's built-in `node:sqlite`, through `backend/db.js`) |
 | Auth | JWT (`jsonwebtoken`) + bcrypt |
 | External APIs | [TMDB](https://www.themoviedb.org/documentation/api) + [OMDB](https://www.omdbapi.com/) |
 | Rate limiting | `express-rate-limit` (20 req / 15 min on auth) |
-| Caching | Everything TMDB returns, kept in SQLite with no expiry; refreshed only on request |
+| Caching | Everything TMDB returns, kept in SQLite. Streaming data over a day old refreshes in the background when the app is opened |
 
 ### iOS (`WhatsOn/`)
 - Swift / SwiftUI, iOS 26, Liquid Glass
@@ -87,6 +87,7 @@ identifiers; leave them alone unless you are also updating the service they name
 
 ```
 WhatsOn/
+├── Dockerfile            # What Railway builds (backend/Dockerfile if Root Directory is backend)
 ├── backend/              # Node/Express API server
 │   ├── index.js          # Express app, routes, auth
 │   ├── catalogCache.js   # SQLite catalog caching & rating hydration
@@ -121,7 +122,7 @@ This regenerates `WhatsOn/Assets.xcassets/AppIcon.appiconset/*.png`.
 ## Getting Started
 
 ### Prerequisites
-- Node.js 18+
+- Node.js 24 (22.13 or later also works)
 - TMDB API key → [themoviedb.org](https://www.themoviedb.org/settings/api)
 - OMDB API key → [omdbapi.com](https://www.omdbapi.com/apikey.aspx)
 
@@ -162,7 +163,7 @@ Open `WhatsOn.xcodeproj` in Xcode 26+, set a signing team, and run. Point
 2. **Pick streaming platforms** — saved to your account; sent as query params to the catalog endpoint
 3. **Catalog fetch** — backend serves the SQLite snapshot. TMDB is called only when a scope has never been synced, or when Refresh Catalog asks for it
 4. **Rating hydration** — a background job enriches entries with IMDb/RT/Metacritic scores from OMDB. Titles you have saved go first: watchlist entries before watched ones, both before merely popular ones. Saved titles that never made the popular snapshot are hydrated separately, so an obscure film on your watchlist still gets scores. Everything lands in `title_ratings`, keyed by IMDb ID and shared across every user and platform combination, so each title costs one OMDB call ever
-5. **Refresh** — nothing runs on a timer. Pressing Refresh Catalog re-syncs the catalog, revalidates saved-title availability, and re-reads the schedules behind Currently Watching
+5. **Refresh** — streaming data older than `CATALOG_SYNC_HOURS` refreshes behind the next load. Pressing Refresh Catalog re-syncs the catalog, revalidates saved-title availability, and re-reads the schedules behind Currently Watching
 
 ---
 
@@ -176,7 +177,7 @@ All paths except the auth ones below require an `Authorization: Bearer <jwt>` he
 |---|---|---|
 | `POST` | `/register` | Create an account; returns a JWT |
 | `POST` | `/login` | Sign in; returns a JWT |
-| `POST` | `/auth/forgot-password` | Email a 6-digit reset code |
+| `POST` | `/auth/forgot-password` | Email a 6-digit reset code. It lasts 15 minutes and allows five guesses |
 | `POST` | `/auth/reset-password` | Consume the code and set a new password |
 
 ### Account & preferences
@@ -184,7 +185,8 @@ All paths except the auth ones below require an `Authorization: Bearer <jwt>` he
 | Method | Path | Description |
 |---|---|---|
 | `GET` | `/account` | Username, email, profile picture |
-| `PUT` | `/account` | Update username, email, password, or profile picture |
+| `PUT` | `/account` | Update username, email, or profile picture. A `newPassword` needs `currentPassword` with it |
+| `POST` | `/account/delete` | Delete the account and everything saved in it. Needs `password` |
 | `GET` | `/platforms` | Saved streaming services **and** languages |
 | `PUT` | `/platforms` | Save streaming services and languages |
 
@@ -250,6 +252,9 @@ The two lists import with different semantics, matching what each one means:
 | `JWT_SECRET` | Secret for signing JWT tokens |
 | `TMDB_API_KEY` | TMDB API key or Bearer token |
 | `OMDB_API_KEY` | OMDB API key |
+| `EMAIL_FROM` | Gmail address that sends password reset codes. Without it and `EMAIL_PASS`, no code is sent |
+| `EMAIL_PASS` | App password for that address |
+| `CATALOG_SYNC_HOURS` | Optional. Hours before streaming data counts as old (default `24`; `0` leaves refreshing to the button) |
 | `ANTHROPIC_API_KEY` | Optional. Turns on AI features (each reader still opts in). Server-side only. Always uses `claude-haiku-5-5` |
 | `AI_MONTHLY_BUDGET_USD` | Optional. Monthly AI spending cap across all readers (default `5`) |
 | `AI_DISABLED` | Optional. `true` switches AI off without removing the key |

@@ -1,0 +1,7 @@
+*
+!backend
+backend/node_modules
+backend/tests
+backend/.env
+backend/*.sqlite
+backend/*.sqlite-*

@@ -28,7 +28,7 @@ struct FilterChip: View {
         }
         .foregroundColor(active ? .mkOnAccent : Color.mkText.opacity(0.78))
         .padding(.horizontal, 13).padding(.vertical, 8)
-        .background(active ? Color.mkAccent : Color.clear, in: Capsule())
+        .background(active ? Color.mkAccentFill : Color.clear, in: Capsule())
         .contentShape(Capsule())
     }
 }

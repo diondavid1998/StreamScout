@@ -87,14 +87,14 @@ struct SettingsView: View {
                             Image(systemName: icon).font(.callout)
                             Text(label).font(.caption.weight(.semibold))
                         }
-                        .foregroundColor(isSelected ? .mkText : .mkMuted)
+                        .foregroundColor(isSelected ? .mkOnAccent : .mkMuted)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
                         .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
                     .buttonStyle(.plain)
                     .glassEffect(
-                        isSelected ? .regular.tint(.mkAccent).interactive() : .clear,
+                        isSelected ? .regular.tint(.mkAccentFill).interactive() : .clear,
                         in: RoundedRectangle(cornerRadius: 12, style: .continuous)
                     )
                     .glassEffectID(t.rawValue, in: tabGlass)
@@ -332,6 +332,10 @@ struct ProfileTabView: View {
     // Catalog refresh
     @State private var showRefreshConfirm = false
     @State private var isRefreshing = false
+    // Account deletion
+    @State private var confirmDelete = false
+    @State private var deletePassword = ""
+    @State private var isDeleting = false
 
     var body: some View {
         ScrollView {
@@ -413,7 +417,7 @@ struct ProfileTabView: View {
                             .font(.subheadline.weight(.semibold))
                             .foregroundColor(.mkText)
                     }
-                    Text("Re-fetch all streaming content from the API. Use this if your catalog looks out of date. It may take a few minutes.")
+                    Text("Re-fetch all streaming content from the API. This happens by itself about once a day. It may take a few minutes.")
                         .font(.caption)
                         .foregroundColor(.mkMuted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -429,6 +433,38 @@ struct ProfileTabView: View {
                         Text("Add streaming services first.")
                             .font(.caption).foregroundColor(.mkMuted)
                     }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, 8)
+
+                Divider().overlay(Color.mkBorder)
+
+                // ── Delete Account ─────────────────────────────────────────
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Delete Account")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(.mkText)
+                    Text("Deletes your account and everything saved in it: watchlist, watched history, imported diary and services.")
+                        .font(.caption)
+                        .foregroundColor(.mkMuted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button(role: .destructive) {
+                        deletePassword = ""
+                        confirmDelete = true
+                    } label: {
+                        Text(isDeleting ? "Deleting…" : "Delete Account…")
+                            .font(.callout.weight(.semibold))
+                            .foregroundColor(.red)
+                            .frame(maxWidth: .infinity, minHeight: 46)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .stroke(Color.red.opacity(0.6), lineWidth: 1)
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(isDeleting)
+                    .accessibilityIdentifier("settings.deleteAccount")
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.bottom, 24)
@@ -472,6 +508,33 @@ struct ProfileTabView: View {
             Button("Cancel", role: .cancel) { }
         } message: {
             Text("This will re-fetch all streaming content from the API. It may take a few minutes.")
+        }
+        .alert("Delete your account?", isPresented: $confirmDelete) {
+            SecureField("Password", text: $deletePassword)
+            Button("Delete", role: .destructive) { Task { await deleteAccount() } }
+            Button("Cancel", role: .cancel) { deletePassword = "" }
+        } message: {
+            Text("This can't be undone. Enter your password to delete your account and everything saved in it.")
+        }
+    }
+
+    @MainActor func deleteAccount() async {
+        let password = deletePassword
+        deletePassword = ""
+        guard !password.isEmpty else {
+            app.report(failure: "Enter your password to delete your account.")
+            return
+        }
+        isDeleting = true
+        defer { isDeleting = false }
+        do {
+            let _: SimpleResponse = try await APIService.shared.post(
+                "/account/delete", body: ["password": password], token: app.token
+            )
+            app.logout()
+            app.report(success: "Your account was deleted.")
+        } catch {
+            app.report(error: error, whileTrying: "Deleting your account")
         }
     }
 
