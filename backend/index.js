@@ -1,13 +1,13 @@
 // Entry point — creates the real database, wires up the app, and starts listening.
 require('dotenv').config();
-const sqlite3 = require('sqlite3').verbose();
+const { Database } = require('./db');
 const { ensureCatalogTables } = require('./catalogCache');
 const { ensureListTables, reconcileLists, renamePvodToVod, purgeNegativeLookups } = require('./lists');
 const { createApp } = require('./app');
 
 const PORT = process.env.PORT || 4000;
 
-const db = new sqlite3.Database(process.env.DB_PATH || './db.sqlite', (err) => {
+const db = new Database(process.env.DB_PATH || './db.sqlite', (err) => {
   if (err) {
     console.error('Could not connect to database', err);
   } else {
@@ -17,15 +17,12 @@ const db = new sqlite3.Database(process.env.DB_PATH || './db.sqlite', (err) => {
 
 // Bootstrap schema.
 //
-// All of this runs inside db.serialize(). node-sqlite3 executes queued
-// statements in parallel by default, so without it the PRAGMA below could read
-// the users table before the CREATE above had finished. It then saw no columns,
-// ran every migration, and ALTERing in `languages` — which the CREATE already
-// added — threw `duplicate column name`. That surfaces as an unhandled 'error'
-// event on the statement, which takes the process down: roughly one in four
-// first boots died. The runs that survived sometimes lost the unique-email
-// index instead, because it was created before the email column existed.
+// Order matters here: the migrations read the columns the CREATE above them
+// made. ./db runs every statement as it is issued, so written order is run order.
 db.serialize(() => {
+// Readers no longer wait for a writer, and a brief lock is waited out.
+db.get('PRAGMA journal_mode = WAL', () => {});
+db.get('PRAGMA busy_timeout = 5000', () => {});
 db.run(`CREATE TABLE IF NOT EXISTS users (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   username TEXT UNIQUE NOT NULL,
@@ -36,14 +33,8 @@ db.run(`CREATE TABLE IF NOT EXISTS users (
 
 db.all('PRAGMA table_info(users)', [], (err, columns) => {
   if (err || !Array.isArray(columns)) return;
-  // A second serialize(): this callback fires after the outer one has already
-  // returned, so anything queued here is back in parallel mode. Without it the
-  // unique-email index was created before ALTER TABLE had added the email
-  // column, and 9 of 12 fresh boots lost the index with a logged warning.
   db.serialize(() => {
-  // Every ALTER carries a callback. A db.run() with no callback emits an
-  // unhandled 'error' event on failure, which is fatal; a bad migration should
-  // be a logged warning, not a crash loop.
+  // A bad migration should be a logged warning that names the column.
   const addColumn = (name, ddl) => {
     if (columns.some((col) => col.name === name)) return;
     db.run(`ALTER TABLE users ADD COLUMN ${ddl}`, (alterErr) => {
@@ -104,9 +95,18 @@ db.run(`CREATE TABLE IF NOT EXISTS reset_tokens (
   email TEXT NOT NULL,
   expires_at DATETIME NOT NULL,
   used INTEGER DEFAULT 0,
+  attempts INTEGER NOT NULL DEFAULT 0,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY (user_id) REFERENCES users(id)
 )`);
+
+// Counts wrong guesses at a reset code. Databases made before it lack it.
+db.all('PRAGMA table_info(reset_tokens)', [], (err, columns) => {
+  if (err || columns.some((col) => col.name === 'attempts')) return;
+  db.run('ALTER TABLE reset_tokens ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0', (alterErr) => {
+    if (alterErr) console.warn(`Could not add reset_tokens.attempts: ${alterErr.message}`);
+  });
+});
 });
 
 // Held onto rather than fired and forgotten: the lookup-cache purge below needs
@@ -159,12 +159,21 @@ ensureListTables(db)
     console.error('Failed to purge remembered title lookups:', error);
   });
 
-// No scheduled refresh runs here on purpose. TMDB is called when data has never
-// been fetched, or when the Refresh Catalog button asks for it — never on a
-// timer. See the note above AUTO_SYNC_MS in catalogCache.js.
+// No scheduled job runs here. A catalog more than a day old is refreshed when
+// someone next opens it, or when the Refresh Catalog button asks. See the note
+// above AUTO_SYNC_MS in catalogCache.js.
 
 const app = createApp(db);
 
-app.listen(PORT, () => {
+const server = app.listen(PORT, () => {
   console.log(`Server running on port ${PORT}`);
 });
+
+// Railway stops the old copy with SIGTERM on every deploy: finish open requests,
+// close the database, then exit.
+for (const signal of ['SIGTERM', 'SIGINT']) {
+  process.once(signal, () => {
+    server.close(() => db.close(() => process.exit(0)));
+    setTimeout(() => process.exit(0), 8000).unref();
+  });
+}

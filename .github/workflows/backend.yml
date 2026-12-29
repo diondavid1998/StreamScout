@@ -27,7 +27,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version-file: backend/.node-version
           cache: npm
           cache-dependency-path: backend/package-lock.json
 
@@ -42,3 +42,24 @@ jobs:
           NODE_ENV: test
           # Never a real key in CI: the AI tests use a fake client.
           ANTHROPIC_API_KEY: ''
+
+  # What Railway builds and starts. Both Dockerfiles, because which one it uses
+  # depends on the service's Root Directory setting.
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        context: ['.', backend]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: docker build -t whatson ${{ matrix.context }}
+      - name: Start it and ask for a page
+        run: |
+          docker run -d --name whatson -p 4000:4000 -e JWT_SECRET=ci-only -e DB_PATH=/tmp/db.sqlite whatson
+          for i in $(seq 1 20); do curl -sf http://127.0.0.1:4000/ && break; sleep 1; done
+          curl -sf -X POST http://127.0.0.1:4000/register -H 'Content-Type: application/json' \
+            -d '{"username":"ci-check","password":"ci-check-1"}' | grep -q token
+          docker stop -t 10 whatson
+          docker logs whatson

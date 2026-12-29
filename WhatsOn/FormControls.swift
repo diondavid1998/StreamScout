@@ -60,7 +60,8 @@ struct MKButton: View {
             .padding(.vertical, 15)
         }
         .disabled(isLoading || isDisabled)
-        .tint(.mkAccent)
+        .foregroundStyle(Color.mkOnAccent)
+        .tint(.mkAccentFill)
         .buttonStyle(.glassProminent)
         .frame(maxWidth: .infinity)
     }

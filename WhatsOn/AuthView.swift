@@ -76,7 +76,7 @@ struct AuthView: View {
                             .font(.footnote.weight(.semibold))
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 10)
-                            .background(mode == m ? Color.mkAccent : Color.clear)
+                            .background(mode == m ? Color.mkAccentFill : Color.clear)
                             .foregroundColor(mode == m ? .mkOnAccent : .mkMuted)
                             .clipShape(RoundedRectangle(cornerRadius: 10))
                     }

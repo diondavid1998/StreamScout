@@ -136,10 +136,10 @@ struct LanguagePickerSheet: View {
                                             .multilineTextAlignment(.center)
                                             .lineLimit(2).minimumScaleFactor(0.8)
                                             .frame(maxWidth: .infinity, minHeight: 48)
-                                            .foregroundColor(isOn ? .mkText : .mkMuted)
+                                            .foregroundColor(isOn ? .mkOnAccent : .mkMuted)
                                             .glassEffect(
                                                 isOn
-                                                    ? .regular.tint(.mkAccent)
+                                                    ? .regular.tint(.mkAccentFill)
                                                     : .regular,
                                                 in: RoundedRectangle(cornerRadius: 12, style: .continuous)
                                             )
