@@ -327,7 +327,7 @@ struct CatalogView: View {
                                 .foregroundStyle(isSelected ? Color.mkAccent : Color.mkMuted)
                                 .frame(height: 24)
                             Text(tab.label)
-                                .font(.caption2.weight(.medium))
+                                .font(.caption.weight(.medium))
                                 .foregroundStyle(isSelected ? Color.mkText : Color.mkMuted)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
@@ -520,7 +520,7 @@ struct CatalogView: View {
             Spacer()
             if m.refreshing == true {
                 Label("Syncing", systemImage: "arrow.triangle.2.circlepath")
-                    .font(.caption2).foregroundColor(.mkAccent)
+                    .font(.caption).foregroundColor(.mkAccent)
             }
         }
     }

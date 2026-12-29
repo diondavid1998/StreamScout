@@ -225,7 +225,7 @@ struct TonightView: View {
     private func slateSection<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(title.uppercased())
-                .font(.caption2.weight(.semibold))
+                .font(.caption.weight(.semibold))
                 .tracking(0.6)
                 .foregroundColor(.mkMuted)
             content()
@@ -517,19 +517,21 @@ private struct PickRow: View {
                 HStack(spacing: 8) {
                     if let whereToWatch {
                         Text(whereToWatch)
-                            .font(.caption2.weight(.semibold))
+                            .font(.caption.weight(.semibold))
                             .foregroundColor(.mkTeal)
                     }
                     if pick.hiddenGem {
                         Text("Hidden gem")
-                            .font(.caption2.weight(.semibold))
+                            .font(.caption.weight(.semibold))
                             .foregroundColor(.mkGold)
                     }
                     Spacer(minLength: 0)
                     Button(action: onNotForMe) {
                         Label("Not for me", systemImage: "hand.thumbsdown")
-                            .font(.caption2.weight(.semibold))
+                            .font(.caption.weight(.semibold))
                             .foregroundColor(.mkMuted)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -550,7 +552,7 @@ private struct FlowChips: View {
     let toggle: (String) -> Void
 
     var body: some View {
-        WrapLayout(spacing: 8) {
+        WrapLayout(spacing: 8, lineSpacing: 0) {
             ForEach(items, id: \.key) { item in
                 Button { toggle(item.key) } label: {
                     DesignChip(label: item.label, selected: selected.contains(item.key))
@@ -565,6 +567,7 @@ private struct FlowChips: View {
 /// Lays children out left to right, starting a new line when one is full.
 private struct WrapLayout: Layout {
     var spacing: CGFloat = 8
+    var lineSpacing: CGFloat = 8
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let width = proposal.width ?? .infinity
@@ -572,7 +575,7 @@ private struct WrapLayout: Layout {
         for view in subviews {
             let size = view.sizeThatFits(.unspecified)
             if x > 0 && x + size.width > width {
-                y += lineHeight + spacing
+                y += lineHeight + lineSpacing
                 x = 0
                 lineHeight = 0
             }
@@ -588,7 +591,7 @@ private struct WrapLayout: Layout {
         for view in subviews {
             let size = view.sizeThatFits(.unspecified)
             if x > bounds.minX && x + size.width > bounds.maxX {
-                y += lineHeight + spacing
+                y += lineHeight + lineSpacing
                 x = bounds.minX
                 lineHeight = 0
             }

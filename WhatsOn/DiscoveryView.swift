@@ -26,6 +26,9 @@ struct DiscoveryView: View {
     /// True while a card is animating off screen, so a fast second swipe cannot
     /// throw the card behind it before the first has left.
     @State private var flying = false
+    /// With Reduce Motion on, a card fades out where it is instead of flying.
+    @State private var fading = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var mediaType = "all"
     @State private var hideWatched = true
@@ -112,12 +115,14 @@ struct DiscoveryView: View {
                       ? "line.3.horizontal.decrease.circle.fill"
                       : "line.3.horizontal.decrease.circle")
                     .font(.title3).foregroundColor(.mkAccent)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
             }
             .accessibilityLabel(activeFilterCount == 0
                                 ? "Filters"
                                 : "Filters, \(activeFilterCount) active")
         }
-        .padding(.horizontal, 20).padding(.top, 10).padding(.bottom, 12)
+        .padding(.leading, 20).padding(.trailing, 10).padding(.top, 4).padding(.bottom, 6)
     }
 
     private func basisLine(_ p: DiscoveryProfile) -> String {
@@ -142,6 +147,7 @@ struct DiscoveryView: View {
             DiscoveryCardView(card: card, drag: drag)
                 .offset(x: drag.width, y: drag.height * 0.35)
                 .rotationEffect(.degrees(Double(drag.width / 22)))
+                .opacity(fading ? 0 : 1)
                 .allowsHitTesting(!flying)
                 // A tap opens everything about the title — synopsis, cast,
                 // every rating, where to watch — without spending the swipe.
@@ -151,8 +157,11 @@ struct DiscoveryView: View {
                     DragGesture()
                         .onChanged { if !flying { drag = $0.translation } }
                         .onEnded { value in
-                            if abs(value.translation.width) > commitDistance {
-                                commit(value.translation.width > 0 ? "right" : "left")
+                            guard !flying else { return }
+                            if let direction = SwipeThrow.direction(
+                                moved: value.translation, heading: value.predictedEndTranslation, past: commitDistance
+                            ) {
+                                commit(direction, velocity: value.velocity)
                             } else {
                                 withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) { drag = .zero }
                             }
@@ -380,7 +389,7 @@ struct DiscoveryView: View {
     /// the network to animate a swipe makes the whole screen feel broken on a
     /// slow connection. If the call fails the banner says so and the undo
     /// button is right there.
-    @MainActor private func commit(_ direction: String) {
+    @MainActor private func commit(_ direction: String, velocity: CGSize = .zero) {
         guard let card = top else { return }
 
         // Throw the card off, then take it out of the deck once it has gone.
@@ -390,17 +399,27 @@ struct DiscoveryView: View {
         // starting a second swipe while the first is still leaving.
         guard !flying else { return }
         flying = true
-        withAnimation(.easeOut(duration: 0.24)) {
-            drag = CGSize(width: direction == "right" ? 700 : -700, height: 0)
+        let duration = reduceMotion ? 0.2 : SwipeThrow.duration(from: drag.width, speed: abs(velocity.width))
+        withAnimation(.easeOut(duration: duration)) {
+            if reduceMotion {
+                fading = true
+            } else {
+                // On along the line it was thrown, not level across the screen.
+                drag = CGSize(
+                    width: direction == "right" ? SwipeThrow.exit : -SwipeThrow.exit,
+                    height: drag.height + velocity.height * duration
+                )
+            }
         }
 
         if direction == "right" { app.setWatchlisted(card.itemId, on: true) }
 
         Task { @MainActor in
-            try? await Task.sleep(for: .seconds(0.24))
+            try? await Task.sleep(for: .seconds(duration))
             if !cards.isEmpty { cards.removeFirst() }
             lastSwiped = card
             drag = .zero
+            fading = false
             flying = false
             // Top up before the deck runs dry, so there is no visible stall.
             if cards.count <= 3 { await load() }
@@ -438,6 +457,32 @@ struct DiscoveryView: View {
         } catch {
             app.report(error: error, whileTrying: "Undoing that")
         }
+    }
+}
+
+// MARK: - Swipe physics
+
+/// Where a swipe is going, rather than only where the finger let go.
+enum SwipeThrow {
+    /// Far enough that no part of a card is left on screen.
+    static let exit: CGFloat = 700
+
+    /// Which way the card should leave, or nil to spring back.
+    ///
+    /// Judged on where the card would come to rest: a quick flick commits
+    /// without a long drag, and dragging out then flicking back cancels.
+    static func direction(moved: CGSize, heading: CGSize, past distance: CGFloat) -> String? {
+        guard abs(heading.width) > distance, moved.width * heading.width > 0 else { return nil }
+        // Short of the full drag it has to be a sideways flick, not a scroll.
+        guard abs(moved.width) > distance || abs(heading.width) > abs(heading.height) else { return nil }
+        return heading.width > 0 ? "right" : "left"
+    }
+
+    /// A hard flick leaves faster than a slow push. An ease-out starts at about
+    /// twice its average speed, so this carries on at the finger's.
+    static func duration(from x: CGFloat, speed: CGFloat) -> Double {
+        let remaining = max(exit - abs(x), 1)
+        return min(max(Double(2 * remaining / max(speed, 1)), 0.16), 0.32)
     }
 }
 
@@ -509,7 +554,7 @@ private struct DiscoveryCardView: View {
         VStack(alignment: .leading, spacing: 9) {
             if card.exploration {
                 Text("OUTSIDE YOUR USUAL")
-                    .font(.caption2.weight(.bold)).tracking(0.8)
+                    .font(.caption.weight(.bold)).tracking(0.8)
                     .foregroundColor(.white)
                     .padding(.horizontal, 8).padding(.vertical, 4)
                     .background(Color.mkAccent.opacity(0.85), in: Capsule())
@@ -535,7 +580,7 @@ private struct DiscoveryCardView: View {
             ForEach(card.because.prefix(2)) { reason in
                 HStack(alignment: .top, spacing: 6) {
                     Image(systemName: reason.kind == "exploration" ? "shuffle" : "sparkle")
-                        .font(.caption2).foregroundColor(.mkAccent).padding(.top, 2)
+                        .font(.caption).foregroundColor(.mkAccent).padding(.top, 2)
                     Text(reasonText(reason))
                         .font(.caption).foregroundColor(.white.opacity(0.9))
                         // Two lines apiece. A director with a long name and a
@@ -549,12 +594,12 @@ private struct DiscoveryCardView: View {
 
             if !card.availableOn.isEmpty {
                 Text("On \(card.availableOn.prefix(3).joined(separator: ", "))")
-                    .font(.caption2).foregroundColor(.white.opacity(0.65))
+                    .font(.caption).foregroundColor(.white.opacity(0.65))
             } else if let stores = card.purchaseOn, !stores.isEmpty {
                 // Only when nothing a subscription covers is offering it. A card
                 // that says both would bury the free way to watch under a paid one.
                 Text("Rent or buy from \(stores.prefix(2).map(\.name).joined(separator: ", "))")
-                    .font(.caption2).foregroundColor(.white.opacity(0.65))
+                    .font(.caption).foregroundColor(.white.opacity(0.65))
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
