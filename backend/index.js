@@ -120,7 +120,11 @@ catalogTablesReady.catch(() => {});
 // The three lists are exclusive, and until that rule was centralised it was
 // enforced in some write paths and not others — so existing databases hold
 // titles sitting in two lists at once. Repaired once, then never again.
-ensureListTables(db)
+//
+// After the catalog tables, because Currently Watching is created with them and
+// the repair reads it.
+catalogTablesReady
+  .then(() => ensureListTables(db))
   .then(async () => {
     // Before the overlap repair, because both write to the same ledger and the
     // rename has to land whether or not the repair has already run.
