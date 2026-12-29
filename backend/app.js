@@ -6,6 +6,7 @@
  */
 
 require('dotenv').config();
+const crypto = require('crypto');
 const express = require('express');
 const bcrypt = require('bcrypt');
 const jwt = require('jsonwebtoken');
@@ -61,6 +62,11 @@ if (!JWT_SECRET) {
   throw new Error('FATAL: JWT_SECRET environment variable must be set');
 }
 const DEFAULT_REGION = 'US';
+// Password reset codes: how long one works, how many wrong guesses it survives,
+// and how many an account can ask for in an hour.
+const RESET_CODE_TTL_MS = 15 * 60 * 1000;
+const MAX_RESET_ATTEMPTS = 5;
+const MAX_RESET_CODES_PER_HOUR = 5;
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 // In-flight TMDB searches during an import. TMDB's published ceiling is well
 // above this; the limit is here so a large import cannot starve the catalog
@@ -313,6 +319,11 @@ function createEmailTransporter() {
 async function sendResetEmail(toEmail, username, code) {
   const transporter = createEmailTransporter();
   if (!transporter) {
+    if (process.env.NODE_ENV === 'production') {
+      // Never the code itself: anyone who can read the logs could use it.
+      console.error('[reset] no email sent: EMAIL_FROM and EMAIL_PASS are not set');
+      return;
+    }
     console.log(`[DEV] Password reset code for ${toEmail}: ${code}`);
     return;
   }
@@ -551,9 +562,54 @@ function createApp(db, { disableRateLimit = false, rateLimitMax = null } = {}) {
     });
   });
 
+  /** Whether `password` is this account's. False, never a throw, for anything that isn't text. */
+  async function passwordMatches(userId, password) {
+    if (typeof password !== 'string' || !password) return false;
+    const row = await getRow(db, 'SELECT password FROM users WHERE id = ?', [userId]);
+    return row ? bcrypt.compare(password, row.password) : false;
+  }
+
+  // ── Account DELETE ────────────────────────────────────────────────────────
+  // A POST because it carries the password, which some proxies drop from the
+  // body of a DELETE. A wrong password answers 400: the app reads 401 and 403
+  // as a dead session and would sign the reader out.
+  app.post('/account/delete', authLimiter, authenticateToken, async (req, res) => {
+    const userId = req.user.id;
+    try {
+      if (!(await passwordMatches(userId, req.body?.password))) {
+        return res.status(400).json({ error: 'That password is incorrect' });
+      }
+      await withTransaction(db, async () => {
+        // Found rather than listed, so a table added later is not forgotten.
+        const tables = await getRows(
+          db,
+          `SELECT m.name FROM sqlite_master m JOIN pragma_table_info(m.name) c
+            WHERE m.type = 'table' AND c.name = 'user_id'`
+        );
+        for (const { name } of tables) {
+          // What AI calls cost stays, without the account, so that deleting an
+          // account does not hand its share of the monthly budget back.
+          const sql = name === 'ai_usage'
+            ? 'UPDATE ai_usage SET user_id = NULL WHERE user_id = ?'
+            : `DELETE FROM "${name}" WHERE user_id = ?`;
+          await runSql(db, sql, [userId]);
+        }
+        await runSql(db, 'DELETE FROM users WHERE id = ?', [userId]);
+      });
+      invalidateDiary(db, userId);
+      res.json({ success: true });
+    } catch (e) {
+      console.error('[account] delete failed:', e.message);
+      res.status(500).json({ error: 'Your account could not be deleted. Please try again.' });
+    }
+  });
+
   // ── Account PUT ───────────────────────────────────────────────────────────
   app.put('/account', authenticateToken, async (req, res) => {
-    const { username, email, password, profilePic } = req.body || {};
+    const { username, email, profilePic, currentPassword } = req.body || {};
+    // The app sends `newPassword`. Reading only `password` meant changing it
+    // there answered "Saved" and changed nothing.
+    const password = req.body?.newPassword ?? req.body?.password;
     const updates = [];
     const values = [];
     let usernameChangedTo = null;
@@ -590,6 +646,9 @@ function createApp(db, { disableRateLimit = false, rateLimitMax = null } = {}) {
     if (password !== undefined) {
       if (typeof password !== 'string' || password.length < 6 || password.length > 128) {
         return res.status(400).json({ error: 'Password must be 6–128 characters' });
+      }
+      if (!(await passwordMatches(req.user.id, currentPassword))) {
+        return res.status(400).json({ error: 'Your current password is incorrect' });
       }
       const hash = await bcrypt.hash(password, 10);
       updates.push('password = ?');
@@ -713,12 +772,6 @@ function createApp(db, { disableRateLimit = false, rateLimitMax = null } = {}) {
           // A saved title's availability is computed against the selection — "on
           // Netflix" only means something to someone who has Netflix — so changing
           // the selection makes every cached row an answer to the wrong question.
-          //
-          // Nothing expired them before. The rows carry a `checked_at`, but
-          // `isAvailabilityFresh` short-circuits to true whenever CATALOG_SYNC_HOURS
-          // is unset, which is the default: this server refreshes when asked and
-          // not on a timer. So picking a new service changed nothing at all in the
-          // watchlist view, indefinitely, until someone pressed Refresh Catalog.
           //
           // Marked rather than deleted, and the re-fetch is lazy on the next read,
           // so saving your services never blocks on a walk of the whole watchlist.
@@ -1581,32 +1634,37 @@ function createApp(db, { disableRateLimit = false, rateLimitMax = null } = {}) {
   // ── Forgot password ───────────────────────────────────────────────────────
   app.post('/auth/forgot-password', authLimiter, async (req, res) => {
     const { email } = req.body || {};
-    if (!email) return res.status(400).json({ error: 'Email required' });
+    if (!email || typeof email !== 'string') return res.status(400).json({ error: 'Email required' });
     // Respond immediately to prevent email enumeration
     res.json({ success: true, message: 'If an account with that email exists, a reset code has been sent.' });
     try {
-      const user = await new Promise((resolve, reject) =>
-        db.get('SELECT * FROM users WHERE email = ?', [email.trim().toLowerCase()], (err, row) =>
-          err ? reject(err) : resolve(row)
-        )
-      );
+      const user = await getRow(db, 'SELECT * FROM users WHERE email = ?', [email.trim().toLowerCase()]);
       if (!user) return;
-      const code = Math.floor(100000 + Math.random() * 900000).toString();
+
+      // Each code allows a few guesses, so the number of codes is limited too.
+      // Counted per account: a guesser can change address, not the account.
+      await runSql(db, "DELETE FROM reset_tokens WHERE created_at < datetime('now', '-1 day')");
+      const recent = await getRow(
+        db,
+        "SELECT COUNT(*) AS n FROM reset_tokens WHERE user_id = ? AND created_at > datetime('now', '-1 hour')",
+        [user.id]
+      );
+      if (recent.n >= MAX_RESET_CODES_PER_HOUR) {
+        console.warn(`[reset] too many codes requested for user ${user.id}`);
+        return;
+      }
+
+      const code = String(crypto.randomInt(100000, 1000000));
       const hash = await bcrypt.hash(code, 8);
-      const expiresAt = new Date(Date.now() + 15 * 60 * 1000).toISOString();
-      await new Promise((resolve, reject) =>
-        db.run('DELETE FROM reset_tokens WHERE user_id = ?', [user.id], (err) =>
-          err ? reject(err) : resolve()
-        )
+      const expiresAt = new Date(Date.now() + RESET_CODE_TTL_MS).toISOString();
+      // Only the newest code works.
+      await runSql(db, 'UPDATE reset_tokens SET used = 1 WHERE user_id = ?', [user.id]);
+      await runSql(
+        db,
+        'INSERT INTO reset_tokens (user_id, token_hash, email, expires_at) VALUES (?, ?, ?, ?)',
+        [user.id, hash, user.email, expiresAt]
       );
-      await new Promise((resolve, reject) =>
-        db.run(
-          'INSERT INTO reset_tokens (user_id, token_hash, email, expires_at) VALUES (?, ?, ?, ?)',
-          [user.id, hash, email.trim().toLowerCase(), expiresAt],
-          (err) => (err ? reject(err) : resolve())
-        )
-      );
-      await sendResetEmail(email.trim(), user.username, code);
+      await sendResetEmail(user.email, user.username, code);
     } catch (e) {
       console.error('Forgot password error:', e.message);
     }
@@ -1615,42 +1673,45 @@ function createApp(db, { disableRateLimit = false, rateLimitMax = null } = {}) {
   // ── Reset password ────────────────────────────────────────────────────────
   app.post('/auth/reset-password', authLimiter, async (req, res) => {
     const { email, code, newPassword } = req.body || {};
-    if (!email || !code || !newPassword) {
+    if (!email || typeof email !== 'string' || !code || !newPassword) {
       return res.status(400).json({ error: 'Email, code, and new password are required' });
     }
     if (typeof newPassword !== 'string' || newPassword.length < 6 || newPassword.length > 128) {
-      return res.status(400).json({ error: 'Password must be at least 6 characters' });
+      return res.status(400).json({ error: 'Password must be 6–128 characters' });
     }
+    const invalid = () => res.status(400).json({ error: 'Invalid or expired reset code' });
     try {
-      const user = await new Promise((resolve, reject) =>
-        db.get('SELECT * FROM users WHERE email = ?', [email.trim().toLowerCase()], (err, row) =>
-          err ? reject(err) : resolve(row)
-        )
-      );
-      if (!user) return res.status(400).json({ error: 'Invalid or expired reset code' });
+      const user = await getRow(db, 'SELECT * FROM users WHERE email = ?', [email.trim().toLowerCase()]);
+      if (!user) return invalid();
 
-      const tokenRow = await new Promise((resolve, reject) =>
-        db.get(
-          `SELECT * FROM reset_tokens WHERE user_id = ? AND used = 0 AND expires_at > datetime('now') ORDER BY created_at DESC LIMIT 1`,
-          [user.id],
-          (err, row) => (err ? reject(err) : resolve(row))
-        )
+      // expires_at is an ISO timestamp, so it is compared with one. Against
+      // datetime('now'), which puts a space where ISO has a "T", every code
+      // stayed valid until midnight UTC instead of for fifteen minutes.
+      const tokenRow = await getRow(
+        db,
+        `SELECT * FROM reset_tokens
+          WHERE user_id = ? AND used = 0 AND expires_at > ?
+          ORDER BY id DESC LIMIT 1`,
+        [user.id, new Date().toISOString()]
       );
-      if (!tokenRow) return res.status(400).json({ error: 'Invalid or expired reset code' });
+      if (!tokenRow) return invalid();
+
+      // The guess is counted before it is checked, so guesses sent at the same
+      // moment cannot all slip in under the limit.
+      const guess = await runSql(
+        db,
+        'UPDATE reset_tokens SET attempts = attempts + 1 WHERE id = ? AND used = 0 AND attempts < ?',
+        [tokenRow.id, MAX_RESET_ATTEMPTS]
+      );
+      if (guess.changes === 0) return invalid();
 
       const codeMatch = await bcrypt.compare(String(code), tokenRow.token_hash);
-      if (!codeMatch) return res.status(400).json({ error: 'Invalid or expired reset code' });
+      if (!codeMatch) return invalid();
 
       // Atomically mark token as used BEFORE updating the password to prevent
       // race conditions where two concurrent requests both succeed.
-      const claimed = await new Promise((resolve, reject) =>
-        db.run(
-          `UPDATE reset_tokens SET used = 1 WHERE id = ? AND used = 0`,
-          [tokenRow.id],
-          function (err) { err ? reject(err) : resolve(this.changes); }
-        )
-      );
-      if (claimed === 0) return res.status(400).json({ error: 'Invalid or expired reset code' });
+      const claimed = await runSql(db, 'UPDATE reset_tokens SET used = 1 WHERE id = ? AND used = 0', [tokenRow.id]);
+      if (claimed.changes === 0) return invalid();
 
       const hash = await bcrypt.hash(newPassword, 10);
       // Bump token_version in the same statement: a reset is the one moment we
@@ -1945,12 +2006,9 @@ function createApp(db, { disableRateLimit = false, rateLimitMax = null } = {}) {
     // watchlist item, with a per-user streaming-availability cache. This ensures
     // obscure titles (not in the popular snapshot) are still found.
     //
-    // That cache does not expire on a clock, whatever this comment used to say:
-    // `isAvailabilityFresh` short-circuits to true unless CATALOG_SYNC_HOURS is
-    // set, and it is unset by default. Rows are refreshed when the user changes
-    // their services or presses Refresh Catalog, and not otherwise — which is
-    // the whole manual-refresh policy, not an oversight. The stale "24-hour"
-    // wording here is what made a genuine staleness bug look like a wait.
+    // Rows are looked up again when the user adds a service or presses Refresh
+    // Catalog. Otherwise a row older than AUTO_SYNC_MS is served as it is and
+    // refreshed behind the response.
     if (watchlistOnly) {
       let watchlistDetailRows = [];
       let watchedIds = new Set();

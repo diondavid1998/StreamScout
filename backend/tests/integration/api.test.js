@@ -316,7 +316,7 @@ describe('PUT /account', () => {
     const updateRes = await request(app)
       .put('/account')
       .set('Authorization', `Bearer ${token}`)
-      .send({ password: 'newpassword1' });
+      .send({ currentPassword: 'oldpassword', newPassword: 'newpassword1' });
 
     expect(updateRes.status).toBe(200);
     expect(updateRes.body.success).toBe(true);

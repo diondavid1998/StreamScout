@@ -65,6 +65,9 @@ struct AppTheme: Identifiable, Equatable {
     let accent: Color
     let accentAlt: Color
     let onAccent: Color
+    /// The accent as a filled button, where `onAccent` text sits on it. Only a
+    /// theme whose accent is too light for its own text needs a deeper one.
+    var accentFill: Color? = nil
     let text: Color
     let muted: Color
     let border: Color
@@ -121,6 +124,9 @@ struct AppTheme: Identifiable, Equatable {
         accent: Color(hex: "#E83D66"),
         accentAlt: Color(hex: "#8266E8"),
         onAccent: Color(hex: "#F7F5FA"),
+        // #E83D66 leaves white text at 3.7:1; this is 4.8:1. The accent itself
+        // stays for text and icons, which need the lighter shade on this canvas.
+        accentFill: Color(hex: "#CF2850"),
         text: Color(hex: "#F7F5FA"),
         muted: Color(hex: "#9E96AB"),
         border: Color(hex: "#302E3D"),
@@ -533,6 +539,8 @@ extension Color {
     static var mkSurface: Color { ThemeManager.shared.current.surface }
     static var mkCard: Color { ThemeManager.shared.current.card }
     static var mkAccent: Color { ThemeManager.shared.current.accent }
+    /// Behind `mkOnAccent` text: filled buttons and selected chips.
+    static var mkAccentFill: Color { ThemeManager.shared.current.accentFill ?? .mkAccent }
     static var mkAccentAlt: Color { ThemeManager.shared.current.accentAlt }
     static var mkOnAccent: Color { ThemeManager.shared.current.onAccent }
     static var mkText: Color { ThemeManager.shared.current.text }

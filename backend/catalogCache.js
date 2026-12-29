@@ -20,22 +20,23 @@ const { ensureWatchmodeTables } = require('./watchmode');
 const { ensureDiscoveryTables } = require('./discovery');
 const { ensureAiTables } = require('./ai');
 
-// Nothing in this app refreshes on a clock.
+// How old the streaming data may get before it is refreshed.
 //
-// It used to: a nightly job walked every cached scope, the catalog went stale
-// after 24 hours and re-synced on the next page load, and watchlist
-// availability re-fetched itself a day after it was written. All three meant
-// TMDB was being called on days nobody asked for anything new, and a title's
-// data could churn under a user who had not touched the app.
+// What each service carries changes daily, and waiting for someone to press
+// Refresh Catalog meant titles stayed listed long after they had left. So data
+// older than this is refreshed the next time someone opens the app. There is
+// still no scheduled job: on a day nobody opens it, TMDB is not called.
 //
-// Now a fetch happens for exactly two reasons: the data has never been fetched,
-// or the Refresh Catalog button was pressed. Everything already fetched is
-// served from SQLite, indefinitely, until one of those two things happens.
+// The reader never waits for it. What is cached is served at once and the
+// refresh runs behind it, so new titles show on the next load.
 //
-// CATALOG_SYNC_HOURS remains as a deliberate opt-in — set it and the old
-// time-based staleness comes back, for anyone who wants a server that keeps
-// itself current. Unset (the default) it is 0, meaning never.
-const CATALOG_SYNC_HOURS = Math.max(Number(process.env.CATALOG_SYNC_HOURS) || 0, 0);
+// CATALOG_SYNC_HOURS changes the interval. 0 turns it off, which leaves the
+// Refresh Catalog button as the only refresh.
+const DEFAULT_SYNC_HOURS = 24;
+const configuredSyncHours = Number(process.env.CATALOG_SYNC_HOURS || DEFAULT_SYNC_HOURS);
+const CATALOG_SYNC_HOURS = Number.isFinite(configuredSyncHours)
+  ? Math.max(configuredSyncHours, 0)
+  : DEFAULT_SYNC_HOURS;
 const AUTO_SYNC_MS = CATALOG_SYNC_HOURS * 60 * 60 * 1000;
 
 // Written to watchlist_streaming_cache.checked_at by a manual refresh to mark a
@@ -1654,6 +1655,8 @@ function currentAvailability(cached, platformSet) {
 
 /** How many watchlist titles are looked up on TMDB at once. */
 const WATCHLIST_LOOKUP_CONCURRENCY = 5;
+/** Readers whose aged availability rows are being refreshed right now. */
+const availabilityRefreshes = new Set();
 
 /**
  * Look one saved title up on TMDB and cache where it streams. Returns the
@@ -1768,8 +1771,22 @@ async function getWatchlistItemsWithAvailability(
     entries.push({ row, mediaType: m[1], tmdbId: parseInt(m[2], 10), cached });
   }
 
+  // A row that has only grown old is shown as it is and refreshed behind the
+  // response. One that was never looked up, or that Refresh Catalog or a change
+  // of services marked, is waited for.
+  const outdated = entries.filter((entry) => !isAvailabilityFresh(entry.cached));
+  const isAged = ({ cached }) => Boolean(cached?.checked_at) && cached.checked_at !== REVALIDATE_MARKER;
+  const aged = outdated.filter(isAged);
+  if (aged.length && !availabilityRefreshes.has(userId)) {
+    availabilityRefreshes.add(userId);
+    mapWithConcurrency(aged, WATCHLIST_LOOKUP_CONCURRENCY, (entry) =>
+      refreshWatchlistAvailability(db, userId, entry, providerMap, region, nowIso))
+      .catch((e) => console.error('[watchlist-streaming] background refresh failed:', e.message))
+      .finally(() => availabilityRefreshes.delete(userId));
+  }
+
   await mapWithConcurrency(
-    entries.filter((entry) => !isAvailabilityFresh(entry.cached)),
+    outdated.filter((entry) => !isAged(entry)),
     WATCHLIST_LOOKUP_CONCURRENCY,
     async (entry) => {
       entry.cached = await refreshWatchlistAvailability(db, userId, entry, providerMap, region, nowIso);

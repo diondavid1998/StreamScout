@@ -23,7 +23,7 @@ const {
   ensureCatalogTables,
 } = require('../../catalogCache');
 const { fetchOmdbRatings, fetchTitleDetails, isOmdbRateLimited } = require('../../movieService');
-const sqlite3 = require('sqlite3').verbose();
+const { Database } = require('../../db');
 
 // Helper to run a single SQL statement against a DB
 function run(db, sql, params = []) {
@@ -119,7 +119,7 @@ describe('hydrateScopeRatings — watchlist-first ordering', () => {
   it('does not throw when watchlist_items table does not exist (fallback DB)', async () => {
     // Verify that ensureCatalogTables creates watchlist_items, so hydrateScopeRatings
     // can always reference it without risk of "no such table" errors.
-    const rawDb = new sqlite3.Database(':memory:');
+    const rawDb = new Database(':memory:');
     await ensureCatalogTables(rawDb);
 
     // Confirm the table was created

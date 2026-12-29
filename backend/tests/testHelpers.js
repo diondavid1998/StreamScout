@@ -5,7 +5,7 @@
  * Creates an in-memory SQLite database and bootstraps the schema.
  */
 
-const sqlite3 = require('sqlite3').verbose();
+const { Database } = require('../db');
 
 /**
  * Returns a promise that resolves once the in-memory database is ready
@@ -15,7 +15,7 @@ async function createTestDb() {
   const { ensureCatalogTables } = require('../catalogCache');
   const { ensureListTables } = require('../lists');
 
-  const db = new sqlite3.Database(':memory:');
+  const db = new Database(':memory:');
 
   const exec = (sql) =>
     new Promise((resolve, reject) =>
@@ -69,6 +69,7 @@ async function createTestDb() {
     email TEXT NOT NULL,
     expires_at DATETIME NOT NULL,
     used INTEGER DEFAULT 0,
+    attempts INTEGER NOT NULL DEFAULT 0,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
     FOREIGN KEY (user_id) REFERENCES users(id)
   )`);

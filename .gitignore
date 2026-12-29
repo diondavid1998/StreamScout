@@ -10,6 +10,7 @@ node_modules/
 # Database (contains user data)
 backend/db.sqlite
 backend/*.sqlite
+backend/*.sqlite-*
 
 # Build output
 web-frontend/build/
