@@ -1630,6 +1630,29 @@ function extractAvailability(watchProviders, providerMap, region) {
   return { names, keys, purchaseOffers };
 }
 
+/**
+ * A cached availability row, as it reads for the services picked now.
+ *
+ * The row's names line up with its non-VOD keys, in order: extractAvailability
+ * pushes the two together, and the VOD key alone stands for the purchase list.
+ */
+function currentAvailability(cached, platformSet) {
+  const keys = JSON.parse(cached.available_on_keys_json || '[]');
+  const names = JSON.parse(cached.available_on_json || '[]');
+  const subscriptionKeys = keys.filter((k) => k !== VOD_KEY);
+  const availableOn = [];
+  const availableKeys = [];
+  subscriptionKeys.forEach((key, i) => {
+    if (!platformSet.has(key)) return;
+    availableKeys.push(key);
+    if (names[i]) availableOn.push(names[i]);
+  });
+  const hasVod = platformSet.has(VOD_KEY);
+  const purchaseOn = hasVod ? JSON.parse(cached.purchase_on_json || '[]') : [];
+  if (hasVod && keys.includes(VOD_KEY)) availableKeys.push(VOD_KEY);
+  return { availableOn, availableKeys, purchaseOn };
+}
+
 /** How many watchlist titles are looked up on TMDB at once. */
 const WATCHLIST_LOOKUP_CONCURRENCY = 5;
 /** Readers whose aged availability rows are being refreshed right now. */
@@ -1803,7 +1826,12 @@ async function getWatchlistItemsWithAvailability(
       continue;
     }
 
-    const availableKeys = JSON.parse(cached.available_on_keys_json || '[]');
+    // Trimmed to the services picked now. The row was looked up against the
+    // selection of its day, and a service since removed must not linger — on
+    // the title, in the Streaming Watchlist, or on the Home Screen widget.
+    // Removing one therefore needs no new lookup; adding one does, and saving
+    // the selection marks the rows for it (see PUT /platforms).
+    const { availableOn, availableKeys, purchaseOn } = currentAvailability(cached, platformSet);
     if (streamingOnly && !availableKeys.some((k) => platformSet.has(k))) continue;
 
     result.push({
@@ -1826,9 +1854,9 @@ async function getWatchlistItemsWithAvailability(
       runtime: cached.runtime > 0 ? cached.runtime : null,
       imdbId: cached.imdb_id || null,
       _imdbIdForRatings: cached.imdb_id || null,
-      availableOn: JSON.parse(cached.available_on_json || '[]'),
-      availableOnKeys: JSON.parse(cached.available_on_keys_json || '[]'),
-      purchaseOn: JSON.parse(cached.purchase_on_json || '[]'),
+      availableOn,
+      availableOnKeys: availableKeys,
+      purchaseOn,
     });
   }
 

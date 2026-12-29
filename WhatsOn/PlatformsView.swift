@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import WidgetKit
 
 // MARK: - Platforms
 
@@ -221,6 +222,9 @@ struct PlatformsView: View {
             return
         }
         isSaving = false
+        // The widgets list what is on these services; redraw them now rather
+        // than whenever the app is next put away.
+        WidgetCenter.shared.reloadAllTimelines()
         if app.page == .platforms {
             app.page = .catalog
         } else {
