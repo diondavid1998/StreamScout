@@ -57,6 +57,37 @@ enum KeychainStore {
     }
 }
 
+/// The three lists a title can be on, and how the server names them.
+enum TitleList {
+    case watched, watchlist, watching
+
+    var path: String {
+        switch self {
+        case .watched:   "/watched"
+        case .watchlist: "/watchlist"
+        case .watching:  "/currently-watching"
+        }
+    }
+
+    /// What a failure banner says was being done.
+    var action: String {
+        switch self {
+        case .watched:   "Marking watched"
+        case .watchlist: "Updating your watchlist"
+        case .watching:  "Updating Currently Watching"
+        }
+    }
+
+    func body(for item: CatalogItem) -> [String: String] {
+        var body = ["itemId": item.id, "title": item.title, "posterUrl": item.posterUrl ?? ""]
+        if self != .watching {
+            body["mediaType"] = item.mediaType ?? "movie"
+            body["tmdbId"] = item.id.split(separator: "-").last.map(String.init) ?? item.id
+        }
+        return body
+    }
+}
+
 /// One thing to tell the reader, shown as a banner over whatever they are
 /// looking at.
 ///
@@ -341,6 +372,73 @@ final class AppState {
     func replaceCurrentlyWatchingIds(_ ids: [String]) {
         currentlyWatchingIds = Set(ids)
         defaults.set(ids, forKey: currentKey)
+    }
+
+    // MARK: Instant list toggles
+
+    /// List changes with a request on its way, so a second tap joins the first
+    /// instead of racing it.
+    @ObservationIgnored private var syncingLists: Set<String> = []
+
+    func isOn(_ id: String, _ list: TitleList) -> Bool {
+        switch list {
+        case .watched:   watchedIds.contains(id)
+        case .watchlist: watchlistIds.contains(id)
+        case .watching:  currentlyWatchingIds.contains(id)
+        }
+    }
+
+    private func set(_ id: String, _ list: TitleList, on: Bool) {
+        switch list {
+        case .watched:   setWatched(id, watched: on)
+        case .watchlist: setWatchlisted(id, on: on)
+        case .watching:  setCurrentlyWatching(id, on: on)
+        }
+    }
+
+    /// Flips a title on or off a list at once, then tells the server.
+    ///
+    /// The control used to become a spinner until the server answered, which
+    /// on a slow connection reads as a tap that did not land. If the server
+    /// says no, the list goes back to what it was and a banner says why.
+    func toggle(_ list: TitleList, for item: CatalogItem) async {
+        await toggle(list, for: item) { [token = self.token] on in
+            if on {
+                let _: ToggleWatchedResponse = try await APIService.shared.post(
+                    list.path, body: list.body(for: item), token: token
+                )
+            } else {
+                let _: ToggleWatchedResponse = try await APIService.shared.delete(
+                    "\(list.path)/\(item.id)", token: token
+                )
+            }
+        }
+    }
+
+    func toggle(_ list: TitleList, for item: CatalogItem, send: (Bool) async throws -> Void) async {
+        var onServer = isOn(item.id, list)
+        // Starting a series takes it off the watchlist; a failure puts it back.
+        let wasSaved = watchlistIds.contains(item.id)
+        set(item.id, list, on: !onServer)
+
+        let key = "\(list.path)/\(item.id)"
+        guard syncingLists.insert(key).inserted else { return }
+        defer { syncingLists.remove(key) }
+
+        // Until the server holds what the screen shows: someone who taps twice
+        // while the first request is out ends on their last tap.
+        while isOn(item.id, list) != onServer {
+            let wanted = !onServer
+            do {
+                try await send(wanted)
+                onServer = wanted
+            } catch {
+                set(item.id, list, on: onServer)
+                if list == .watching && wanted && wasSaved { setWatchlisted(item.id, on: true) }
+                report(error: error, whileTrying: list.action)
+                return
+            }
+        }
     }
 
     func saveHideWatched(_ hide: Bool) {

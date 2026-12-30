@@ -13,9 +13,7 @@ struct MovieCardView: View {
     let movie: CatalogItem
     var onTap: () -> Void = {}
     @Environment(AppState.self) private var app
-    @State private var isTogglingWatched = false
-    @State private var isTogglingWatchlist = false
-    @State private var isTogglingCurrent = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// Dominant color extracted from the poster; nil until the async fetch completes.
     /// It no longer tints the whole card — see `edgeTint`.
     @State private var dominantColor: Color? = nil
@@ -23,11 +21,6 @@ struct MovieCardView: View {
     var isWatched: Bool { app.watchedIds.contains(movie.id) }
     var isWatchlisted: Bool { app.watchlistIds.contains(movie.id) }
     var isCurrentlyWatching: Bool { app.currentlyWatchingIds.contains(movie.id) }
-    var mediaType: String { movie.mediaType ?? "movie" }
-    var tmdbId: String {
-        let parts = movie.id.split(separator: "-")
-        return parts.count >= 2 ? String(parts.last!) : movie.id
-    }
 
     var body: some View {
         // A tap gesture on the container rather than a Button wrapping it all.
@@ -57,6 +50,9 @@ struct MovieCardView: View {
         )
         .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .onTapGesture(perform: onTap)
+        // Currently Watching lives here and on the title's own page: a third
+        // button on every series squeezed the title into half a line.
+        .contextMenu { listMenu }
         // Dropping the Button drops its accessibility traits with it, so put
         // them back explicitly.
         .accessibilityElement(children: .contain)
@@ -144,7 +140,7 @@ struct MovieCardView: View {
                             ProviderMark(name: name, size: 15)
                                 .accessibilityHidden(true)
                             Text(name)
-                                .font(.caption2.weight(.semibold))
+                                .font(.caption.weight(.semibold))
                                 .foregroundColor(.mkText)
                                 .lineLimit(1)
                         }
@@ -165,7 +161,7 @@ struct MovieCardView: View {
                             ProviderMark(name: store.name, size: 15)
                                 .accessibilityHidden(true)
                             Text(store.label)
-                                .font(.caption2.weight(.semibold))
+                                .font(.caption.weight(.semibold))
                                 .foregroundColor(.mkMuted)
                                 .lineLimit(1)
                         }
@@ -188,39 +184,33 @@ struct MovieCardView: View {
 
     var infoColumn: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: 8) {
-                Text(movie.title)
-                    .font(.callout.weight(.semibold))
-                    .foregroundColor(.mkText)
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                // Watchlist and watched sit together. The bookmark used to hide in
-                // the poster's corner, where it read as decoration.
-                HStack(spacing: 6) {
-                    // Series only — a film has no next episode, so the control
-                    // would toggle a state with nothing to say.
-                    if isTV { currentlyWatchingToggleButton }
-                    watchlistToggleButton
-                    watchedToggleButton
-                }
-            }
+            Text(movie.title)
+                .font(.headline)
+                .foregroundColor(.mkText)
+                .lineLimit(2)
+                .frame(maxWidth: .infinity, alignment: .leading)
 
             metaLine
                 .padding(.top, 5)
-
-            if let ov = movie.overview, !ov.isEmpty {
-                Text(ov)
-                    .font(.caption)
-                    .foregroundColor(.mkMuted)
-                    .lineLimit(3)
-                    .padding(.top, 7)
-            }
 
             Spacer(minLength: 8)
 
             serviceBar
 
-            ScoreStrip(entries: buildRatings())
+            // The scores and the two list buttons share the card's foot. The
+            // synopsis and the remaining scores are one tap away on the title's
+            // page; here they pushed the title and the services apart.
+            HStack(spacing: 6) {
+                ScoreStrip(entries: cardRatings)
+                HStack(spacing: 0) {
+                    listButton(.watchlist, on: isWatchlisted, icon: "bookmark", onIcon: "bookmark.fill", tint: .mkAccent,
+                               label: isWatchlisted ? "Remove from watchlist" : "Add to watchlist")
+                    listButton(.watched, on: isWatched, icon: "circle", onIcon: "checkmark.circle.fill", tint: .green,
+                               label: isWatched ? "Remove from watched" : "Mark as watched")
+                }
+                // Lines the glyphs up with the card's margin, not their tap area.
+                .padding(.trailing, -8)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -231,21 +221,29 @@ struct MovieCardView: View {
     var metaLine: some View {
         HStack(spacing: 6) {
             Text(isTV ? "SERIES" : "FILM")
-                .font(.caption2.weight(.bold))
+                .font(.caption.weight(.bold))
                 .kerning(0.4)
                 .foregroundColor(movie.kind.accent)
             if let y = movie.year {
                 MetaDot()
                 Text(String(y))
-                    .font(.caption2.weight(.semibold))
+                    .font(.caption.weight(.semibold))
                     .foregroundColor(.mkMuted)
             }
             if let genres = movie.genres, !genres.isEmpty {
                 MetaDot()
                 Text(genres.prefix(2).joined(separator: " · "))
-                    .font(.caption2.weight(.semibold))
+                    .font(.caption.weight(.semibold))
                     .foregroundColor(.mkMuted)
                     .lineLimit(1)
+            }
+            if isCurrentlyWatching {
+                MetaDot()
+                Text("Watching")
+                    .font(.caption.weight(.semibold))
+                    .foregroundColor(.orange)
+                    .lineLimit(1)
+                    .layoutPriority(1)
             }
             Spacer(minLength: 0)
         }
@@ -253,147 +251,42 @@ struct MovieCardView: View {
 
     // MARK: Toggles
 
-    var watchedToggleButton: some View {
-        Button { Task { await toggleWatched() } } label: {
-            Group {
-                if isTogglingWatched {
-                    ProgressView().scaleEffect(0.6).tint(.green)
-                        .frame(width: 22, height: 22)
-                } else {
-                    Image(systemName: isWatched ? "checkmark.circle.fill" : "circle")
-                        .font(.title2)
-                        .foregroundColor(isWatched ? .green : .mkMuted.opacity(0.7))
-                        .contentTransition(.symbolEffect(.replace))
-                        .symbolEffect(.bounce, value: isWatched)
-                }
-            }
-            .frame(width: 26, height: 26)
-            .contentShape(Rectangle())
+    /// 44pt square, the smallest target a thumb hits reliably.
+    private func listButton(
+        _ list: TitleList, on: Bool, icon: String, onIcon: String, tint: Color, label: String
+    ) -> some View {
+        Button { Task { await app.toggle(list, for: movie) } } label: {
+            Image(systemName: on ? onIcon : icon)
+                .font(.title2)
+                .foregroundColor(on ? tint : .mkMuted)
+                .contentTransition(.symbolEffect(.replace))
+                .symbolEffect(.bounce, value: reduceMotion ? false : on)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .disabled(isTogglingWatched)
-        .accessibilityLabel(isWatched ? "Remove from watched" : "Mark as watched")
-        .sensoryFeedback(.success, trigger: isWatched)
+        .buttonStyle(ScaleButtonStyle())
+        .accessibilityLabel(label)
+        .sensoryFeedback(.success, trigger: on)
     }
 
-    @MainActor func toggleWatched() async {
-        isTogglingWatched = true
-        do {
-            if isWatched {
-                let _: ToggleWatchedResponse = try await APIService.shared.delete(
-                    "/watched/\(movie.id)", token: app.token
-                )
-                app.setWatched(movie.id, watched: false)
-            } else {
-                let body: [String: String] = ["itemId": movie.id, "title": movie.title,
-                                               "mediaType": mediaType, "tmdbId": tmdbId,
-                                               "posterUrl": movie.posterUrl ?? ""]
-                let _: ToggleWatchedResponse = try await APIService.shared.post(
-                    "/watched", body: body, token: app.token
-                )
-                app.setWatched(movie.id, watched: true)
+    @ViewBuilder
+    private var listMenu: some View {
+        // Series only — a film has no next episode, so the control would toggle
+        // a state with nothing to say.
+        if isTV {
+            Button { Task { await app.toggle(.watching, for: movie) } } label: {
+                Label(isCurrentlyWatching ? "Stop currently watching" : "Currently watching",
+                      systemImage: isCurrentlyWatching ? "play.slash" : "play.tv")
             }
-        } catch {
-            // Silently swallowing this left the button looking untouched while
-            // the change never reached the server.
-            app.report(error: error, whileTrying: "Marking watched")
         }
-        isTogglingWatched = false
-    }
-
-    var currentlyWatchingToggleButton: some View {
-        Button { Task { await toggleCurrentlyWatching() } } label: {
-            Group {
-                if isTogglingCurrent {
-                    ProgressView().scaleEffect(0.6).tint(.orange)
-                        .frame(width: 22, height: 22)
-                } else {
-                    Image(systemName: isCurrentlyWatching ? "play.tv.fill" : "play.tv")
-                        .font(.body)
-                        .foregroundColor(isCurrentlyWatching ? .orange : .mkMuted.opacity(0.7))
-                        .contentTransition(.symbolEffect(.replace))
-                        .symbolEffect(.bounce, value: isCurrentlyWatching)
-                }
-            }
-            .frame(width: 26, height: 26)
-            .contentShape(Rectangle())
+        Button { Task { await app.toggle(.watchlist, for: movie) } } label: {
+            Label(isWatchlisted ? "Remove from watchlist" : "Add to watchlist",
+                  systemImage: isWatchlisted ? "bookmark.slash" : "bookmark")
         }
-        .buttonStyle(.plain)
-        .disabled(isTogglingCurrent)
-        .accessibilityLabel(isCurrentlyWatching ? "Stop currently watching" : "Currently watching")
-        .sensoryFeedback(.success, trigger: isCurrentlyWatching)
-    }
-
-    @MainActor func toggleCurrentlyWatching() async {
-        isTogglingCurrent = true
-        do {
-            if isCurrentlyWatching {
-                let _: ToggleWatchedResponse = try await APIService.shared.delete(
-                    "/currently-watching/\(movie.id)", token: app.token
-                )
-                app.setCurrentlyWatching(movie.id, on: false)
-            } else {
-                let body: [String: String] = ["itemId": movie.id, "title": movie.title,
-                                              "posterUrl": movie.posterUrl ?? ""]
-                let _: ToggleWatchedResponse = try await APIService.shared.post(
-                    "/currently-watching", body: body, token: app.token
-                )
-                app.setCurrentlyWatching(movie.id, on: true)
-            }
-        } catch {
-            // Silently swallowing this left the button looking untouched while
-            // the change never reached the server.
-            app.report(error: error, whileTrying: "Updating Currently Watching")
+        Button { Task { await app.toggle(.watched, for: movie) } } label: {
+            Label(isWatched ? "Remove from watched" : "Mark as watched",
+                  systemImage: isWatched ? "arrow.uturn.backward" : "checkmark.circle")
         }
-        isTogglingCurrent = false
-    }
-
-    var watchlistToggleButton: some View {
-        Button { Task { await toggleWatchlist() } } label: {
-            Group {
-                if isTogglingWatchlist {
-                    ProgressView().scaleEffect(0.6).tint(.mkAccent)
-                        .frame(width: 22, height: 22)
-                } else {
-                    Image(systemName: isWatchlisted ? "bookmark.fill" : "bookmark")
-                        .font(.title3)
-                        .foregroundColor(isWatchlisted ? .mkAccent : .mkMuted.opacity(0.7))
-                        .contentTransition(.symbolEffect(.replace))
-                        .symbolEffect(.bounce, value: isWatchlisted)
-                }
-            }
-            .frame(width: 26, height: 26)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .disabled(isTogglingWatchlist)
-        .accessibilityLabel(isWatchlisted ? "Remove from watchlist" : "Add to watchlist")
-        .sensoryFeedback(.success, trigger: isWatchlisted)
-    }
-
-    @MainActor func toggleWatchlist() async {
-        isTogglingWatchlist = true
-        do {
-            if isWatchlisted {
-                let _: ToggleWatchedResponse = try await APIService.shared.delete(
-                    "/watchlist/\(movie.id)", token: app.token
-                )
-                app.setWatchlisted(movie.id, on: false)
-            } else {
-                let body: [String: String] = ["itemId": movie.id, "title": movie.title,
-                                               "mediaType": mediaType, "tmdbId": tmdbId,
-                                               "posterUrl": movie.posterUrl ?? ""]
-                let _: ToggleWatchedResponse = try await APIService.shared.post(
-                    "/watchlist", body: body, token: app.token
-                )
-                app.setWatchlisted(movie.id, on: true)
-            }
-        } catch {
-            // Silently swallowing this left the button looking untouched while
-            // the change never reached the server.
-            app.report(error: error, whileTrying: "Updating your watchlist")
-        }
-        isTogglingWatchlist = false
     }
 
     // MARK: Rating builder
@@ -402,6 +295,13 @@ struct MovieCardView: View {
         let value: String
         let logoAsset: String?
         let color: Color
+    }
+
+    /// The two scores people compare most, or whichever two there are.
+    private var cardRatings: [RatingEntry] {
+        let all = buildRatings()
+        let preferred = ["IMDb", "RT", "TMDb", "MC"]
+        return Array(preferred.compactMap { label in all.first { $0.label == label } }.prefix(2))
     }
 
     func buildRatings() -> [RatingEntry] {

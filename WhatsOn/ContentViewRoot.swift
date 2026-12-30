@@ -12,6 +12,7 @@ import WidgetKit
 // MARK: - Root Router
 
 struct ContentView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var app = AppState()
     @Environment(ThemeManager.self) private var themeManager
     @Environment(\.scenePhase) private var scenePhase
@@ -36,7 +37,7 @@ struct ContentView: View {
             if let notice = app.notice {
                 NoticeBanner(notice: notice) { app.dismissNotice() }
                     .padding(.horizontal, 14)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .transition(reduceMotion ? AnyTransition.opacity : AnyTransition.move(edge: .top).combined(with: .opacity))
             }
         }
         .animation(.spring(response: 0.34, dampingFraction: 0.86), value: app.notice)
@@ -109,7 +110,7 @@ struct NoticeBanner: View {
             if notice.kind != .progress {
                 Button(action: onDismiss) {
                     Image(systemName: "xmark")
-                        .font(.caption2.weight(.bold)).foregroundColor(.mkMuted)
+                        .font(.caption.weight(.bold)).foregroundColor(.mkMuted)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Dismiss")

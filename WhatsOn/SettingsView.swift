@@ -257,7 +257,7 @@ struct PlatformToggle: View {
                 PlatformArtwork(platform: platform, size: 44, cornerRadius: 10)
                     .overlay(RoundedRectangle(cornerRadius: 10)
                         .stroke(isSelected ? Color.mkAccent.opacity(0.9) : Color.clear, lineWidth: 2))
-                Text(platform.name).font(.caption2.weight(.semibold))
+                Text(platform.name).font(.caption.weight(.semibold))
                     .foregroundColor(isSelected ? .mkText : .mkMuted)
                     .lineLimit(1).minimumScaleFactor(0.7)
                     .frame(maxWidth: .infinity)
@@ -596,15 +596,15 @@ struct ProfileTabView: View {
         let extra = lbxUnresolved.count - shown.count
         return VStack(alignment: .leading, spacing: 2) {
             Text("Could not be matched:")
-                .font(.caption2).foregroundColor(.mkMuted)
+                .font(.caption).foregroundColor(.mkMuted)
             ForEach(Array(shown), id: \.self) { title in
                 Text("• \(title.label)")
-                    .font(.caption2)
+                    .font(.caption)
                     .foregroundColor(.mkMuted)
                     .lineLimit(1)
             }
             if extra > 0 {
-                Text("+ \(extra) more").font(.caption2).foregroundColor(.mkMuted)
+                Text("+ \(extra) more").font(.caption).foregroundColor(.mkMuted)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

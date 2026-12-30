@@ -78,7 +78,7 @@ struct IconButton: View {
                 .font(.body)
                 .foregroundColor(.mkMuted)
                 .rotationEffect(.degrees(angle))
-                .frame(width: 36, height: 36)
+                .frame(width: 44, height: 44)
                 .glassEffect(.regular, in: Circle())
                 .contentShape(Circle())
         }
@@ -105,9 +105,21 @@ struct IconButton: View {
 
 struct ScaleButtonStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.95 : 1.0)
-            .animation(.spring(duration: 0.18), value: configuration.isPressed)
+        PressedLabel(configuration: configuration)
+    }
+
+    /// A view of its own, so it can read the Reduce Motion setting: with that
+    /// on, a press dims instead of shrinking.
+    private struct PressedLabel: View {
+        let configuration: Configuration
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+        var body: some View {
+            configuration.label
+                .scaleEffect(configuration.isPressed && !reduceMotion ? 0.95 : 1.0)
+                .opacity(configuration.isPressed && reduceMotion ? 0.7 : 1)
+                .animation(.spring(duration: 0.18), value: configuration.isPressed)
+        }
     }
 }
 

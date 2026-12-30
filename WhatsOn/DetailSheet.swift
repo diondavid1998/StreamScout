@@ -16,9 +16,6 @@ struct DetailSheet: View {
     @State private var details: TitleDetails?
     @State private var isLoadingExtras = true
     @State private var detailsError: String? = nil
-    @State private var isTogglingWatched = false
-    @State private var isTogglingWatchlist = false
-    @State private var isTogglingCurrent = false
     /// Drives the hero wash. One title on screen, so a full-strength tint reads
     /// as this film's colour rather than as noise.
     @State private var dominantColor: Color? = nil
@@ -272,24 +269,24 @@ struct DetailSheet: View {
     var heroMetaLine: some View {
         HStack(spacing: 6) {
             Text(movie.mediaType == "tv" ? "SERIES" : "FILM")
-                .font(.caption2.weight(.bold))
+                .font(.caption.weight(.bold))
                 .kerning(0.4)
                 .foregroundColor(movie.kind.accent)
             if let y = movie.year {
                 MetaDot()
                 Text(String(y))
-                    .font(.caption2.weight(.semibold))
+                    .font(.caption.weight(.semibold))
                     .foregroundColor(.mkMuted)
             }
             if let runtime = details?.runtime, runtime > 0 {
                 MetaDot()
                 Text("\(runtime / 60)h \(runtime % 60)m")
-                    .font(.caption2.weight(.semibold))
+                    .font(.caption.weight(.semibold))
                     .foregroundColor(.mkMuted)
             } else if let seasons = details?.numberOfSeasons, seasons > 0 {
                 MetaDot()
                 Text("\(seasons) season\(seasons == 1 ? "" : "s")")
-                    .font(.caption2.weight(.semibold))
+                    .font(.caption.weight(.semibold))
                     .foregroundColor(.mkMuted)
             }
             Spacer(minLength: 0)
@@ -302,7 +299,7 @@ struct DetailSheet: View {
     func sectionBlock<Content: View>(_ label: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text(label.uppercased())
-                .font(.caption2.weight(.bold))
+                .font(.caption.weight(.bold))
                 .kerning(1.2)
                 .foregroundColor(.mkMuted)
             content()
@@ -343,15 +340,11 @@ struct DetailSheet: View {
                 // Series only. Three capsules is the most this bar can hold at a
                 // readable size, which is why the labels here are one word.
                 if isTV {
-                    Button { Task { await toggleCurrentlyWatching() } } label: {
+                    Button { Task { await app.toggle(.watching, for: movie) } } label: {
                         HStack(spacing: 8) {
-                            if isTogglingCurrent {
-                                ProgressView().scaleEffect(0.7).tint(.orange)
-                            } else {
-                                Image(systemName: isCurrentlyWatching ? "play.tv.fill" : "play.tv")
-                                    .font(.callout.weight(.semibold))
-                                    .contentTransition(.symbolEffect(.replace))
-                            }
+                            Image(systemName: isCurrentlyWatching ? "play.tv.fill" : "play.tv")
+                                .font(.callout.weight(.semibold))
+                                .contentTransition(.symbolEffect(.replace))
                             Text("Watching")
                                 .font(.footnote.weight(.semibold))
                         }
@@ -361,7 +354,6 @@ struct DetailSheet: View {
                         .contentShape(Capsule())
                     }
                     .buttonStyle(.plain)
-                    .disabled(isTogglingCurrent)
                     .glassEffect(
                         isCurrentlyWatching ? .regular.tint(Color.orange.opacity(0.5)).interactive() : .clear,
                         in: Capsule()
@@ -370,15 +362,11 @@ struct DetailSheet: View {
                     .sensoryFeedback(.success, trigger: isCurrentlyWatching)
                 }
 
-                Button { Task { await toggleWatchlist() } } label: {
+                Button { Task { await app.toggle(.watchlist, for: movie) } } label: {
                     HStack(spacing: 8) {
-                        if isTogglingWatchlist {
-                            ProgressView().scaleEffect(0.7).tint(.mkText)
-                        } else {
-                            Image(systemName: isWatchlisted ? "bookmark.fill" : "bookmark")
-                                .font(.callout.weight(.semibold))
-                                .contentTransition(.symbolEffect(.replace))
-                        }
+                        Image(systemName: isWatchlisted ? "bookmark.fill" : "bookmark")
+                            .font(.callout.weight(.semibold))
+                            .contentTransition(.symbolEffect(.replace))
                         Text(isWatchlisted ? "On Watchlist" : "Watchlist")
                             .font(.footnote.weight(.semibold))
                     }
@@ -388,22 +376,17 @@ struct DetailSheet: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .disabled(isTogglingWatchlist)
                 .glassEffect(
                     isWatchlisted ? .regular.tint(Color.mkAccent).interactive() : .clear,
                     in: Capsule()
                 )
                 .sensoryFeedback(.success, trigger: isWatchlisted)
 
-                Button { Task { await toggleWatched() } } label: {
+                Button { Task { await app.toggle(.watched, for: movie) } } label: {
                     HStack(spacing: 8) {
-                        if isTogglingWatched {
-                            ProgressView().scaleEffect(0.7).tint(.green)
-                        } else {
-                            Image(systemName: isWatched ? "checkmark.circle.fill" : "circle")
-                                .font(.callout.weight(.semibold))
-                                .contentTransition(.symbolEffect(.replace))
-                        }
+                        Image(systemName: isWatched ? "checkmark.circle.fill" : "circle")
+                            .font(.callout.weight(.semibold))
+                            .contentTransition(.symbolEffect(.replace))
                         Text(isWatched ? "Watched" : "Mark Watched")
                             .font(.footnote.weight(.semibold))
                     }
@@ -413,7 +396,6 @@ struct DetailSheet: View {
                     .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
-                .disabled(isTogglingWatched)
                 .glassEffect(
                     isWatched ? .regular.tint(Color.green.opacity(0.5)).interactive() : .clear,
                     in: Capsule()
@@ -425,30 +407,6 @@ struct DetailSheet: View {
         .glassEffect(.regular, in: Capsule())
         .padding(.horizontal, 20)
         .padding(.bottom, 24)
-    }
-
-    @MainActor func toggleCurrentlyWatching() async {
-        isTogglingCurrent = true
-        do {
-            if isCurrentlyWatching {
-                let _: ToggleWatchedResponse = try await APIService.shared.delete(
-                    "/currently-watching/\(movie.id)", token: app.token
-                )
-                app.setCurrentlyWatching(movie.id, on: false)
-            } else {
-                let body: [String: String] = ["itemId": movie.id, "title": movie.title,
-                                              "posterUrl": movie.posterUrl ?? ""]
-                let _: ToggleWatchedResponse = try await APIService.shared.post(
-                    "/currently-watching", body: body, token: app.token
-                )
-                app.setCurrentlyWatching(movie.id, on: true)
-            }
-        } catch {
-            // Silently swallowing this left the button looking untouched while
-            // the change never reached the server.
-            app.report(error: error, whileTrying: "Updating Currently Watching")
-        }
-        isTogglingCurrent = false
     }
 
     // Reusable labeled section block
@@ -482,7 +440,7 @@ struct DetailSheet: View {
                 Image(systemName: "text.quote").font(.caption).foregroundColor(.mkAccent)
                 Text("What people say").font(.footnote.weight(.semibold)).foregroundColor(.mkAccent)
                 Spacer()
-                Text("Watchmode").font(.caption2).foregroundColor(.mkMuted)
+                Text("Watchmode").font(.caption).foregroundColor(.mkMuted)
             }
 
             if let verdict = extras.verdict {
@@ -501,14 +459,14 @@ struct DetailSheet: View {
             if let certificate = extras.certificate {
                 HStack(spacing: 6) {
                     Text(certificate)
-                        .font(.caption2.weight(.bold))
+                        .font(.caption.weight(.bold))
                         .foregroundColor(.mkText)
                         .padding(.horizontal, 7).padding(.vertical, 3)
                         .overlay(
                             RoundedRectangle(cornerRadius: 4, style: .continuous)
                                 .stroke(Color.mkBorder, lineWidth: 1)
                         )
-                    Text("rating").font(.caption2).foregroundColor(.mkMuted)
+                    Text("rating").font(.caption).foregroundColor(.mkMuted)
                 }
             }
 
@@ -532,7 +490,7 @@ struct DetailSheet: View {
 
     private func prosConsRow(icon: String, text: String, tint: Color) -> some View {
         HStack(alignment: .top, spacing: 8) {
-            Image(systemName: icon).font(.caption2).foregroundColor(tint)
+            Image(systemName: icon).font(.caption).foregroundColor(tint)
                 .padding(.top, 2)
             Text(text)
                 .font(.caption).foregroundColor(.mkMuted)
@@ -545,11 +503,11 @@ struct DetailSheet: View {
     private func priceChip(label: String, price: WatchmodePrice) -> some View {
         HStack(spacing: 5) {
             Text(label.uppercased())
-                .font(.caption2.weight(.bold)).tracking(0.5).foregroundColor(.mkMuted)
+                .font(.caption.weight(.bold)).tracking(0.5).foregroundColor(.mkMuted)
             Text(price.label)
                 .font(.footnote.weight(.semibold)).foregroundColor(.mkText).monospacedDigit()
             Text(price.service)
-                .font(.caption2).foregroundColor(.mkMuted).lineLimit(1)
+                .font(.caption).foregroundColor(.mkMuted).lineLimit(1)
         }
         .padding(.horizontal, 10).padding(.vertical, 6)
         .background(Color.mkAccent.opacity(0.12), in: Capsule())
@@ -593,31 +551,6 @@ struct DetailSheet: View {
         }
     }
 
-    @MainActor func toggleWatchlist() async {
-        isTogglingWatchlist = true
-        do {
-            if isWatchlisted {
-                let _: ToggleWatchedResponse = try await APIService.shared.delete(
-                    "/watchlist/\(movie.id)", token: app.token
-                )
-                app.setWatchlisted(movie.id, on: false)
-            } else {
-                let body: [String: String] = ["itemId": movie.id, "title": movie.title,
-                                               "mediaType": mediaType, "tmdbId": tmdbId,
-                                               "posterUrl": movie.posterUrl ?? ""]
-                let _: ToggleWatchedResponse = try await APIService.shared.post(
-                    "/watchlist", body: body, token: app.token
-                )
-                app.setWatchlisted(movie.id, on: true)
-            }
-        } catch {
-            // Silently swallowing this left the button looking untouched while
-            // the change never reached the server.
-            app.report(error: error, whileTrying: "Updating your watchlist")
-        }
-        isTogglingWatchlist = false
-    }
-
     @MainActor func loadDetails() async {
         isLoadingExtras = true
         do {
@@ -641,31 +574,6 @@ struct DetailSheet: View {
             // and it only runs when that list is empty. A banner here would
             // interrupt someone who has not asked for anything.
         }
-    }
-
-    @MainActor func toggleWatched() async {
-        isTogglingWatched = true
-        do {
-            if isWatched {
-                let _: ToggleWatchedResponse = try await APIService.shared.delete(
-                    "/watched/\(movie.id)", token: app.token
-                )
-                app.setWatched(movie.id, watched: false)
-            } else {
-                let body: [String: String] = ["itemId": movie.id, "title": movie.title,
-                                               "mediaType": mediaType, "tmdbId": tmdbId,
-                                               "posterUrl": movie.posterUrl ?? ""]
-                let _: ToggleWatchedResponse = try await APIService.shared.post(
-                    "/watched", body: body, token: app.token
-                )
-                app.setWatched(movie.id, watched: true)
-            }
-        } catch {
-            // Silently swallowing this left the button looking untouched while
-            // the change never reached the server.
-            app.report(error: error, whileTrying: "Marking watched")
-        }
-        isTogglingWatched = false
     }
 
     func buildRatings() -> [MovieCardView.RatingEntry] {
@@ -722,11 +630,11 @@ struct CastCell: View {
                 .clipShape(RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.mkBorder, lineWidth: 1))
                 Text(member.name)
-                    .font(.caption2.weight(.semibold))
+                    .font(.caption.weight(.semibold))
                     .foregroundColor(.mkText).lineLimit(2).multilineTextAlignment(.center)
                     .frame(width: 64)
                 if !member.character.isEmpty {
-                    Text(member.character).font(.caption2).foregroundColor(.mkMuted)
+                    Text(member.character).font(.caption).foregroundColor(.mkMuted)
                         .lineLimit(1).frame(width: 64)
                 }
             }
@@ -978,17 +886,17 @@ private struct PersonMovieCell: View {
             .clipShape(RoundedRectangle(cornerRadius: 10))
 
             Text(item.title)
-                .font(.caption2.weight(.semibold))
+                .font(.caption.weight(.semibold))
                 .foregroundColor(.mkText).lineLimit(2)
                 .frame(width: 110, alignment: .leading)
 
             HStack(spacing: 4) {
                 if let year = item.year {
-                    Text(String(year)).font(.caption2).foregroundColor(.mkMuted)
+                    Text(String(year)).font(.caption).foregroundColor(.mkMuted)
                 }
                 if let role = item.roles?.first {
                     Text(role)
-                        .font(.caption2).foregroundColor(.mkMuted.opacity(0.75))
+                        .font(.caption).foregroundColor(.mkMuted.opacity(0.75))
                         .lineLimit(1)
                 }
             }
@@ -996,7 +904,7 @@ private struct PersonMovieCell: View {
 
             if let whereToWatch {
                 Text(whereToWatch)
-                    .font(.caption2.weight(.semibold))
+                    .font(.caption.weight(.semibold))
                     .foregroundColor(isPurchaseOnly ? .mkMuted : .mkAccent)
                     .lineLimit(1)
                     .frame(width: 110, alignment: .leading)
@@ -1004,7 +912,7 @@ private struct PersonMovieCell: View {
 
             if let yours {
                 Text(yours)
-                    .font(.caption2.weight(.semibold))
+                    .font(.caption.weight(.semibold))
                     .foregroundColor(.mkText)
                     .lineLimit(1)
                     .frame(width: 110, alignment: .leading)
@@ -1102,19 +1010,19 @@ private struct PersonWatchedCell: View {
             .clipShape(RoundedRectangle(cornerRadius: 9))
 
             Text(entry.name)
-                .font(.caption2.weight(.semibold))
+                .font(.caption.weight(.semibold))
                 .foregroundColor(.mkText).lineLimit(2)
                 .frame(width: 90, alignment: .leading)
 
             HStack(spacing: 4) {
                 if let rating = entry.rating {
                     Text("★ \(starValue(rating))")
-                        .font(.caption2.weight(.semibold)).foregroundColor(.mkAccent)
+                        .font(.caption.weight(.semibold)).foregroundColor(.mkAccent)
                 } else {
-                    Text("No rating").font(.caption2).foregroundColor(.mkMuted)
+                    Text("No rating").font(.caption).foregroundColor(.mkMuted)
                 }
                 if entry.liked == true {
-                    Image(systemName: "heart.fill").font(.caption2).foregroundColor(.mkAccent)
+                    Image(systemName: "heart.fill").font(.caption).foregroundColor(.mkAccent)
                         .accessibilityHidden(true)
                 }
             }

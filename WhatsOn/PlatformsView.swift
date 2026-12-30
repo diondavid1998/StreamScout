@@ -28,7 +28,7 @@ struct PlatformsView: View {
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("STREAMING SETUP")
-                        .font(.caption2.weight(.semibold))
+                        .font(.caption.weight(.semibold))
                         .foregroundColor(.mkAccent)
                         .kerning(1.4)
                     Text(app.page == .platforms ? "Choose your services" : "Edit your services")
@@ -107,7 +107,7 @@ struct PlatformsView: View {
                             Divider().overlay(Color.mkBorder).padding(.horizontal, 16)
                             VStack(alignment: .leading, spacing: 3) {
                                 Text("LANGUAGES")
-                                    .font(.caption2.weight(.semibold))
+                                    .font(.caption.weight(.semibold))
                                     .foregroundColor(.mkAccent)
                                     .kerning(1.4)
                                 Text("Include titles in these languages (optional)")
@@ -299,7 +299,7 @@ struct PlatformTile: View {
                 }
 
                 Text(platform.name)
-                    .font(.caption2.weight(.medium))
+                    .font(.caption.weight(.medium))
                     .foregroundColor(isSelected ? .mkText : .mkMuted)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)

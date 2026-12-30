@@ -260,8 +260,11 @@ struct HomeView: View {
             Spacer()
             Button(action: perform) {
                 Text(action)
-                    .font(.caption.weight(.semibold))
+                    .font(.footnote.weight(.semibold))
                     .foregroundColor(.mkAccent)
+                    .padding(.leading, 16)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }
@@ -366,7 +369,7 @@ private struct HeroCard: View {
 
             VStack(alignment: .leading, spacing: 0) {
                 Text(eyebrow)
-                    .font(.caption2.weight(.bold))
+                    .font(.caption.weight(.bold))
                     .tracking(0.4)
                     .foregroundColor(.mkGold)
                 Spacer(minLength: 24)
@@ -416,8 +419,11 @@ struct DesignChip: View {
             .foregroundColor(selected ? .mkOnAccent : .mkMuted)
             .lineLimit(1)
             .padding(.horizontal, 18)
-            .frame(minHeight: 32)
+            .frame(minHeight: 36)
             .background(selected ? Color.mkAccentFill : Color.mkElevated, in: Capsule())
+            // The capsule stays slim; the space above and below it is tappable.
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
     }
 }
 

@@ -20,10 +20,10 @@ struct FilterChip: View {
 
     var body: some View {
         HStack(spacing: 5) {
-            Image(systemName: icon).font(.caption2.weight(.semibold))
+            Image(systemName: icon).font(.caption.weight(.semibold))
             Text(label).font(.footnote.weight(active ? .semibold : .medium))
             if showsChevron {
-                Image(systemName: "chevron.down").font(.caption2.weight(.bold))
+                Image(systemName: "chevron.down").font(.caption.weight(.bold))
             }
         }
         .foregroundColor(active ? .mkOnAccent : Color.mkText.opacity(0.78))
@@ -38,7 +38,7 @@ struct PillChip: View {
     let text: String; let color: Color
     var body: some View {
         Text(text)
-            .font(.caption2.weight(.semibold))
+            .font(.caption.weight(.semibold))
             .kerning(0.2)
             .padding(.horizontal, 8).padding(.vertical, 3)
             .background(color.opacity(0.13))
@@ -197,7 +197,7 @@ struct ScoreStrip: View {
                     // than leaving a lone TMDb score looking like the whole answer.
                     if entries.count == 1 && entries[0].label == "TMDb" {
                         Text("Scoring…")
-                            .font(.caption2.weight(.semibold))
+                            .font(.caption.weight(.semibold))
                             .foregroundColor(.mkMuted)
                             .padding(.horizontal, 9)
                             .padding(.vertical, compact ? 6 : 12)
@@ -251,7 +251,7 @@ struct ScoreStrip: View {
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                 Text(entry.label.uppercased())
-                    .font(.caption2.weight(.semibold))
+                    .font(.caption.weight(.semibold))
                     .kerning(0.6)
                     .foregroundColor(.mkMuted)
             }

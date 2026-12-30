@@ -45,6 +45,69 @@ final class WhatsOnTests: XCTestCase {
         XCTAssertEqual(ThemeManager.shared.current.id, AppTheme.defaultTheme.id)
     }
 
+    // MARK: Instant list toggles
+
+    func testAToggleShowsAtOnceAndSendsWhatWasTapped() async {
+        let app = AppState(userDefaults: defaults)
+        let film = CatalogItem(id: "movie-1", title: "Heat", mediaType: "movie")
+        var sent: [Bool] = []
+
+        await app.toggle(.watched, for: film) { on in
+            XCTAssertTrue(app.watchedIds.contains("movie-1"), "the tick should not wait for the server")
+            sent.append(on)
+        }
+
+        XCTAssertEqual(sent, [true])
+        XCTAssertTrue(app.watchedIds.contains("movie-1"))
+    }
+
+    func testAFailedToggleGoesBackAndSaysSo() async {
+        let app = AppState(userDefaults: defaults)
+        let show = CatalogItem(id: "tv-2", title: "Dark", mediaType: "tv")
+        app.setWatchlisted("tv-2", on: true)
+
+        await app.toggle(.watching, for: show) { _ in throw APIError.clientError(500, "Down") }
+
+        XCTAssertFalse(app.currentlyWatchingIds.contains("tv-2"))
+        XCTAssertTrue(app.watchlistIds.contains("tv-2"), "a failed start should leave it on the watchlist")
+        XCTAssertNotNil(app.notice)
+    }
+
+    func testTappingTwiceEndsOnTheLastTap() async {
+        let app = AppState(userDefaults: defaults)
+        let film = CatalogItem(id: "movie-3", title: "Whiplash", mediaType: "movie")
+        var sent: [Bool] = []
+
+        await app.toggle(.watchlist, for: film) { on in
+            sent.append(on)
+            // The second tap lands while the first request is still out.
+            if sent.count == 1 {
+                await app.toggle(.watchlist, for: film) { _ in XCTFail("two requests at once") }
+            }
+        }
+
+        XCTAssertEqual(sent, [true, false])
+        XCTAssertFalse(app.watchlistIds.contains("movie-3"))
+    }
+
+    // MARK: Swipe
+
+    func testAQuickFlickCommitsWithoutALongDrag() {
+        let size = { (width: CGFloat) in CGSize(width: width, height: 0) }
+        XCTAssertEqual(SwipeThrow.direction(moved: size(40), heading: size(300), past: 110), "right")
+        XCTAssertEqual(SwipeThrow.direction(moved: size(-150), heading: size(-160), past: 110), "left")
+        // Dragged out, then flicked back: a change of mind.
+        XCTAssertNil(SwipeThrow.direction(moved: size(150), heading: size(-200), past: 110))
+        XCTAssertNil(SwipeThrow.direction(moved: size(40), heading: size(60), past: 110))
+        XCTAssertNil(SwipeThrow.direction(
+            moved: CGSize(width: 30, height: 90), heading: CGSize(width: 140, height: 500), past: 110
+        ))
+    }
+
+    func testAHardFlickLeavesFasterThanASlowPush() {
+        XCTAssertLessThan(SwipeThrow.duration(from: 60, speed: 6000), SwipeThrow.duration(from: 60, speed: 200))
+    }
+
     func testClientErrorDescriptionUsesServerMessage() {
         let error = APIError.clientError(400, "Validation failed")
         XCTAssertEqual(error.errorDescription, "Validation failed")
