@@ -59,8 +59,8 @@ struct CatalogView: View {
         static let tabBarBottomMargin: CGFloat = 24
         static let feedBottomGap: CGFloat = 16
 
-        // The tab bar is a solid strip in the safe-area inset now, not a
-        // floating pill over the content, so the feed only needs its own gap.
+        // The tab bar is a solid strip stacked under the content (TabScaffold),
+        // not a floating pill over it, so the feed only needs its own gap.
         static var feedBottomInset: CGFloat { feedBottomGap }
     }
 
@@ -857,15 +857,21 @@ extension Array where Element == CatalogItem {
 
 /// The main screen: the open tab above, the tab bar below.
 ///
-/// Kept apart from CatalogView so a test can check, on a real layout, that the
-/// end of a tab's scrolling content is never left under the bar.
+/// The bar is stacked under the tab, not set as a safe-area inset over it. An
+/// inset only reaches views that read it, and a tab with a NavigationStack of
+/// its own (Profile, Diary) doesn't, so its scrolling ran on under the bar and
+/// the last rows, Profile's Save Services button among them, could not be
+/// reached. Stacked, no tab can draw under the bar at all. The bar is solid, so
+/// nothing was meant to show through it.
 struct TabScaffold<Content: View, Bar: View>: View {
     @ViewBuilder var content: Content
     @ViewBuilder var bar: Bar
 
     var body: some View {
-        content
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .safeAreaInset(edge: .bottom) { bar }
+        VStack(spacing: 0) {
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            bar
+        }
     }
 }
