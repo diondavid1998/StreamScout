@@ -6,6 +6,8 @@
 //
 
 import XCTest
+import SwiftUI
+import UIKit
 @testable import WhatsOn
 
 @MainActor
