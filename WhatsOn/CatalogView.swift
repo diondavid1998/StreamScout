@@ -126,35 +126,7 @@ struct CatalogView: View {
     ]
 
     var body: some View {
-        ZStack {
-            ambientBackdrop
-
-            VStack(spacing: 0) {
-                Group {
-                    switch mainTab {
-                    case .home:
-                        HomeView(onOpenProfile: { select(.profile) }).environment(app)
-                    case .explore:
-                        VStack(spacing: 0) {
-                            topBar.padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 6)
-                            searchBar
-                            if !isSearchActive { filterBar.padding(.bottom, 8) }
-                            discoverContent
-                        }
-                    case .diary:
-                        AnalyticsView(embedded: true).environment(app)
-                    case .myList:
-                        MyListView().environment(app)
-                    case .profile:
-                        SettingsView(embedded: true).environment(app)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-        .safeAreaInset(edge: .bottom) {
-            dockedTabBar
-        }
+        TabScaffold { tabContent } bar: { dockedTabBar }
         .sheet(isPresented: $showSettingsView) {
             SettingsView().environment(app)
         }
@@ -211,6 +183,36 @@ struct CatalogView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("Are you sure you want to log out?")
+        }
+    }
+
+    /// The open tab, over the backdrop. The tab bar is laid out by TabScaffold.
+    private var tabContent: some View {
+        ZStack {
+            ambientBackdrop
+
+            VStack(spacing: 0) {
+                Group {
+                    switch mainTab {
+                    case .home:
+                        HomeView(onOpenProfile: { select(.profile) }).environment(app)
+                    case .explore:
+                        VStack(spacing: 0) {
+                            topBar.padding(.horizontal, 10).padding(.top, 8).padding(.bottom, 6)
+                            searchBar
+                            if !isSearchActive { filterBar.padding(.bottom, 8) }
+                            discoverContent
+                        }
+                    case .diary:
+                        AnalyticsView(embedded: true).environment(app)
+                    case .myList:
+                        MyListView().environment(app)
+                    case .profile:
+                        SettingsView(embedded: true).environment(app)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
         }
     }
 
@@ -850,5 +852,20 @@ extension Array where Element == CatalogItem {
         case "documentary": return filter { $0.genres?.contains("Documentary") == true }
         default: return self
         }
+    }
+}
+
+/// The main screen: the open tab above, the tab bar below.
+///
+/// Kept apart from CatalogView so a test can check, on a real layout, that the
+/// end of a tab's scrolling content is never left under the bar.
+struct TabScaffold<Content: View, Bar: View>: View {
+    @ViewBuilder var content: Content
+    @ViewBuilder var bar: Bar
+
+    var body: some View {
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .safeAreaInset(edge: .bottom) { bar }
     }
 }

@@ -1122,3 +1122,86 @@ final class WhatsOnTests: XCTestCase {
         XCTAssertTrue(response.exhausted)
     }
 }
+
+// MARK: - Tab bar layout
+
+/// A view's frame in window coordinates, as SwiftUI last laid it out.
+private final class FrameBox { var frame: CGRect? }
+
+/// The tab bar must never sit over the end of a tab's page. A reader who has
+/// scrolled as far as Profile goes has to be able to reach Save Services, and
+/// Profile and Diary each live in a NavigationStack of their own, which is the
+/// case that once left the last rows under the bar.
+@MainActor
+final class TabScaffoldLayoutTests: XCTestCase {
+    private let barHeight: CGFloat = 80
+
+    /// A long page that opens scrolled to its end.
+    private func page(last: FrameBox) -> some View {
+        ScrollView {
+            VStack(spacing: 0) {
+                Color.gray.frame(height: 2000)
+                Color.blue.frame(height: 50)
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { last.frame = $0 }
+            }
+        }
+        .defaultScrollAnchor(.bottom)
+    }
+
+    private func show(_ view: some View) throws -> UIWindow {
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first,
+            "the test host has no window scene to lay the screen out in"
+        )
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        window.rootViewController = UIHostingController(rootView: view)
+        window.makeKeyAndVisible()
+        return window
+    }
+
+    private func settle(until ready: () -> Bool) {
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline && !ready() {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+    }
+
+    private func assertTheEndOfThePageClearsTheBar(
+        inNavigationStack: Bool, file: StaticString = #filePath, line: UInt = #line
+    ) throws {
+        let last = FrameBox(), bar = FrameBox()
+        let content = Group {
+            if inNavigationStack {
+                NavigationStack { page(last: last).navigationTitle("Profile") }
+            } else {
+                page(last: last)
+            }
+        }
+        let window = try show(TabScaffold { content } bar: {
+            Color.red.frame(height: barHeight)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { bar.frame = $0 }
+        })
+        defer { window.isHidden = true }
+        settle { last.frame != nil && bar.frame != nil }
+
+        let end = try XCTUnwrap(last.frame, "the page was never laid out", file: file, line: line)
+        let barFrame = try XCTUnwrap(bar.frame, "the tab bar was never laid out", file: file, line: line)
+        XCTAssertLessThanOrEqual(
+            end.maxY, barFrame.minY + 0.5,
+            "the end of the page reaches y=\(end.maxY), under the tab bar that starts at y=\(barFrame.minY)",
+            file: file, line: line
+        )
+    }
+
+    /// Home, Explore and My List.
+    func testTheEndOfAPlainTabIsAboveTheBar() throws {
+        try assertTheEndOfThePageClearsTheBar(inNavigationStack: false)
+    }
+
+    /// Profile and Diary.
+    func testTheEndOfATabInANavigationStackIsAboveTheBar() throws {
+        try assertTheEndOfThePageClearsTheBar(inNavigationStack: true)
+    }
+}
