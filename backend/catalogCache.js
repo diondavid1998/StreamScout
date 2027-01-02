@@ -377,6 +377,18 @@ async function ensureCatalogTables(db) {
     );
   }
 
+  // Lookups by title rather than by catalog. The primary key starts with
+  // scope_key, so without these each one reads the whole table — and ./db runs
+  // a statement to its end before the server does anything else. Once per saved
+  // title, that stalled every request for longer than the app waits.
+  // tests/integration/bigLibrarySpeed.test.js holds them to it.
+  await run(db, `CREATE INDEX IF NOT EXISTS idx_cce_title_runtime
+    ON catalog_cache_entries(media_type, tmdb_id, runtime)`);
+  await run(db, `CREATE INDEX IF NOT EXISTS idx_cce_imdb_id
+    ON catalog_cache_entries(imdb_id)`);
+  await run(db, `CREATE INDEX IF NOT EXISTS idx_watched_items_item_id
+    ON watched_items(item_id)`);
+
   // Retire the single-column versions the ones above replace. Leaving them
   // costs write time on every sync and gives the planner nothing.
   for (const stale of [
@@ -911,6 +923,11 @@ async function hydrateScopeRatings(db, scopeKey) {
  * locked per user, and respects the OMDB circuit breaker.
  */
 async function hydrateSavedTitleRatings(db, userId) {
+  // A saved title's "movie-603", taken apart to match the catalog's own
+  // columns. Gluing those together to match it instead rules out their index.
+  const itemIdType = (t) => `substr(${t}.item_id, 1, instr(${t}.item_id, '-') - 1)`;
+  const itemIdNumber = (t) => `CAST(substr(${t}.item_id, instr(${t}.item_id, '-') + 1) AS INTEGER)`;
+
   const lockKey = String(userId);
   if (savedRatingLocks.has(lockKey)) {
     return savedRatingLocks.get(lockKey);
@@ -930,7 +947,8 @@ async function hydrateSavedTitleRatings(db, userId) {
                   (SELECT c.imdb_id FROM watchlist_streaming_cache c
                     WHERE c.user_id = ? AND c.item_id = w.item_id),
                   (SELECT e.imdb_id FROM catalog_cache_entries e
-                    WHERE e.media_type || '-' || CAST(e.tmdb_id AS TEXT) = w.item_id
+                    WHERE e.media_type = ${itemIdType('w')}
+                      AND e.tmdb_id = ${itemIdNumber('w')}
                     LIMIT 1)
                 ) AS imdb_id,
                 0 AS saved_rank
@@ -940,7 +958,8 @@ async function hydrateSavedTitleRatings(db, userId) {
          UNION ALL
 
          SELECT (SELECT e.imdb_id FROM catalog_cache_entries e
-                  WHERE e.media_type || '-' || CAST(e.tmdb_id AS TEXT) = d.item_id
+                  WHERE e.media_type = ${itemIdType('d')}
+                    AND e.tmdb_id = ${itemIdNumber('d')}
                   LIMIT 1) AS imdb_id,
                 1 AS saved_rank
          FROM watched_items d

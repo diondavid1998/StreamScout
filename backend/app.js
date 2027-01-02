@@ -123,6 +123,9 @@ function signUserToken({ id, username, tokenVersion = 0 }) {
 /**
  * Kick rating hydration for a user's saved titles without blocking the response.
  * Locked per user and a no-op once cached, so calling it speculatively is cheap.
+ *
+ * Its first query runs before it returns, as every statement does (see ./db),
+ * so a route calls it once its response has gone out, not before.
  */
 function warmSavedRatings(db, userId) {
   hydrateSavedTitleRatings(db, userId).catch((e) =>
@@ -2114,7 +2117,7 @@ function createApp(db, { disableRateLimit = false, rateLimitMax = null } = {}) {
 
         // Availability resolution above is what fills in imdb_ids, so this is
         // the point at which the hydrator has something new to work with.
-        warmSavedRatings(db, req.user.id);
+        res.on('finish', () => warmSavedRatings(db, req.user.id));
 
         return res.json({
           items: paged,
@@ -2157,7 +2160,7 @@ function createApp(db, { disableRateLimit = false, rateLimitMax = null } = {}) {
         minRating: ratingFilter,
         excludeWatchedForUserId: hideWatched ? req.user.id : null,
       });
-      warmSavedRatings(db, req.user.id);
+      res.on('finish', () => warmSavedRatings(db, req.user.id));
       res.json(catalog);
     } catch (e) {
       res.status(500).json({ error: 'Failed to load cached catalog', details: e.message });
@@ -2506,7 +2509,7 @@ function createApp(db, { disableRateLimit = false, rateLimitMax = null } = {}) {
 
     // A finished import is the biggest single injection of saved titles, so
     // start rating them straight away rather than waiting for the next visit.
-    warmSavedRatings(db, req.user.id);
+    res.on('finish', () => warmSavedRatings(db, req.user.id));
 
     res.json({
       matched,
